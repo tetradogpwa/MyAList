@@ -35,10 +35,7 @@ const Q_LATER = `query($page: Int) {
   }
 }`;
 
-const STATUS_LABELS = {
-  PLANNING: 'Planificado', CURRENT: 'Viendo', COMPLETED: 'Completado'
-};
-// equivalencias entre OurAnimeList y MyAnimeList
+// Equivalencias entre OurAnimeList y MyAnimeList (para cuando se active la sincronización).
 const MAL_STATUS = { PLANNING: 'plan_to_watch', CURRENT: 'watching', COMPLETED: 'completed' };
 const MAL_STATUS_BACK = { plan_to_watch: 'PLANNING', watching: 'CURRENT', completed: 'COMPLETED' };
 
@@ -234,13 +231,14 @@ function updateNotifyBtn() {
   const b = $('#notifyBtn');
   if (!('Notification' in window)) { b.hidden = true; return; }
   b.hidden = false;
+  b.disabled = false;
   const last = Number(localStorage.getItem(S.lastCheck) || 0);
   b.title = last
     ? `Última revisión: ${new Date(last).toLocaleDateString('es')}`
     : 'Todavía no se ha revisado si tienen fecha';
-  if (Notification.permission === 'granted') { b.textContent = 'Avisos activos ✓'; b.disabled = true; }
-  else if (Notification.permission === 'denied') { b.textContent = 'Avisos bloqueados'; b.disabled = true; }
-  else { b.textContent = 'Avisar si ya tienen fecha'; b.disabled = false; }
+  if (Notification.permission === 'granted') b.textContent = 'Comprobar fechas ahora';
+  else if (Notification.permission === 'denied') b.textContent = 'Notificaciones bloqueadas';
+  else b.textContent = 'Avisar si ya tienen fecha';
 }
 
 /** Una consulta a AniList para todos los guardados sin fecha: si ya tienen fecha, se avisa.
@@ -272,7 +270,10 @@ async function checkDates(force = false) {
   saveList();
   renderList();
   updateNotifyBtn();
-  if (!changes.length) return;
+  if (!changes.length) {
+    if (force) msg(pending.length ? 'Nada nuevo: tus animes sin fecha siguen sin fecha.' : 'Nada que revisar.');
+    return;
+  }
 
   msg(`${changes.length} de tus animes ya tienen fecha: ${changes.map((c) => c.title).join(', ')}`);
   if ('Notification' in window && Notification.permission === 'granted') {
@@ -376,12 +377,7 @@ function renderList() {
       <div class="info">
         <h3>${esc(e.title)}</h3>
         <p class="meta">${esc(e.format || '')}${e.eps ? ` · ${e.eps} eps` : ''}${e.mal ? ` · <a href="https://myanimelist.net/anime/${e.mal}" target="_blank" rel="noopener">MAL</a>` : ''}</p>
-        <p class="sub">${esc(STATUS_LABELS[e.status] || e.status)}${e.dirty ? ' · pendiente de subir' : ''}${e.inMal ? '' : e.mal ? '' : ' · solo en este dispositivo'}</p>
         <p class="sub">${esc(entryWhen(e))}</p>
-        <select data-status="${esc(e.key)}">
-          ${['PLANNING', 'CURRENT', 'COMPLETED'].map((s) =>
-            `<option value="${s}" ${e.status === s ? 'selected' : ''}>${STATUS_LABELS[s]}</option>`).join('')}
-        </select>
         <button class="save on" data-save="${esc(e.key)}">Quitar</button>
       </div>
     </article>`).join('');
@@ -556,16 +552,6 @@ document.addEventListener('click', (e) => {
   if (tab) showTab(tab.dataset.tab);
 });
 
-document.addEventListener('change', (e) => {
-  const sel = e.target.closest('[data-status]');
-  if (!sel) return;
-  const entry = state.list[sel.dataset.status];
-  if (!entry) return;
-  entry.status = sel.value;
-  entry.dirty = !!state.mal.token && !!entry.mal;
-  saveList();
-});
-
 $('#more').addEventListener('click', () => {
   const key = state.tab === 'none' ? 'none' : `s.${state.season.season}.${state.season.year}`;
   loadTab(key, true);
@@ -582,13 +568,21 @@ $('#nextSeason').addEventListener('click', () => moveSeason(1));
 $('#seasonBtn').addEventListener('click', () => toggleMenu());
 $('#notifyBtn').addEventListener('click', async () => {
   if (!('Notification' in window)) { msg('Tu navegador no soporta notificaciones.', true); return; }
+  if (Notification.permission === 'denied') {
+    msg('Tu navegador tiene bloqueadas las notificaciones: actívalas en los permisos del sitio (icono del candado junto a la URL).', true);
+    return;
+  }
+  if (Notification.permission === 'granted') {
+    await checkDates(true);
+    return;
+  }
   const p = await Notification.requestPermission();
   updateNotifyBtn();
   if (p === 'granted') {
     msg('Avisos activados: te aviso cuando un anime guardado tenga fecha.');
-    checkDates(true);
+    await checkDates(true);
   } else {
-    msg('El navegador ha denegado las notificaciones.', true);
+    msg('Sin permiso de notificaciones: no te podré avisar, pero la fecha se ve igualmente en Mi lista.', true);
   }
 });
 $('#export').addEventListener('click', () => {
