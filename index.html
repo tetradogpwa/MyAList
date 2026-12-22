@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Temporada Anime</title>
+<meta name="theme-color" content="#12131f">
+<meta name="description" content="Animes de la temporada, próximos y tu lista de planificados.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Temporada<span>Anime</span></h1>
+    <button id="acctBtn" class="ghost" aria-expanded="false">Cuenta</button>
+  </div>
+  <nav id="tabs">
+    <button data-tab="now" class="active">Temporada</button>
+    <button data-tab="next">Próximos</button>
+    <button data-tab="list">Mi lista <span id="listCount" class="badge">0</span></button>
+  </nav>
+  <div id="acct" class="acct" hidden>
+    <p id="acctState" class="hint">Sin conectar.</p>
+    <label class="hint">Client ID de AniList (crea una app en anilist.co/settings/developer)
+      <input id="clientId" type="text" inputmode="numeric" placeholder="12345" autocomplete="off">
+    </label>
+    <div class="row">
+      <button id="loginBtn">Conectar con AniList</button>
+      <button id="logoutBtn" class="ghost" hidden>Desconectar</button>
+    </div>
+    <p class="hint">El Client ID se guarda en este navegador. El token, en localStorage.</p>
+  </div>
+</header>
+
+<main>
+  <section id="panel-now">
+    <div class="toolbar">
+      <button id="prevSeason" class="ghost" aria-label="Temporada anterior">◀</button>
+      <strong id="seasonLabel">…</strong>
+      <button id="nextSeason" class="ghost" aria-label="Temporada siguiente">▶</button>
+      <span class="spacer"></span>
+      <button id="refresh" class="ghost">Actualizar</button>
+    </div>
+    <div id="grid-now" class="grid"></div>
+    <button id="more-now" class="more" hidden>Cargar más</button>
+  </section>
+
+  <section id="panel-next" hidden>
+    <div class="toolbar"><strong>Anunciados, sin fecha de estreno confirmada</strong></div>
+    <div id="grid-next" class="grid"></div>
+    <button id="more-next" class="more" hidden>Cargar más</button>
+  </section>
+
+  <section id="panel-list" hidden>
+    <div class="toolbar">
+      <strong id="listInfo">…</strong>
+      <span class="spacer"></span>
+      <button id="sync" class="ghost" hidden>Sincronizar</button>
+      <button id="export" class="ghost">Exportar JSON</button>
+    </div>
+    <div id="grid-list" class="grid"></div>
+    <p id="listEmpty" class="hint" hidden>Vacía. Pulsa <em>Guardar</em> en cualquier anime para planearlo.</p>
+  </section>
+
+  <p id="msg" class="msg" hidden></p>
+</main>
+
+<footer>Datos: <a href="https://anilist.co" target="_blank" rel="noopener">AniList</a> · enlaces a
+  <a href="https://myanimelist.net" target="_blank" rel="noopener">MyAnimeList</a></footer>
+
+<script src="app.js"></script>
+</body>
+</html>
