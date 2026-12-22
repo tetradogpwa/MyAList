@@ -14,12 +14,14 @@
 <body>
 <header>
   <div class="brand">
-    <button id="menuBtn" class="ghost menu-btn" hidden aria-label="Ver temporadas">☰</button>
     <h1>Temporada<span>Anime</span></h1>
     <button id="acctBtn" class="ghost" aria-expanded="false">Cuenta</button>
   </div>
   <nav class="navrow">
-    <div id="tabs" class="tabs-scroll"></div>
+    <button id="prevSeason" class="nav-btn" aria-label="Temporada anterior">◀</button>
+    <button id="seasonBtn" class="nav-btn season-btn" aria-haspopup="true" aria-expanded="false">Temporadas</button>
+    <button id="nextSeason" class="nav-btn" aria-label="Temporada siguiente">▶</button>
+    <span class="spacer"></span>
     <button data-tab="none" class="tab fixed">Later</button>
     <button data-tab="list" class="tab fixed">Mi lista <span id="listCount" class="badge">0</span></button>
   </nav>
