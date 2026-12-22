@@ -8,9 +8,10 @@ PWA estática (sin build, sin dependencias) que muestra:
   pasar por las vacías.
 - **Later**: los animes anunciados que todavía **no tienen fecha** de estreno.
 - **Mi lista**: los animes que marcas como *planificados*, guardados en `localStorage`. Cada uno
-  muestra su fecha de estreno y su temporada, y si lo guardaste sin fecha, la app **te avisa
-  (notificación del navegador) cuando ya tenga fecha**. La revisión se hace **una vez al día**
-  (al abrir la app); el botón *Avisar si ya tienen fecha* pide el permiso y fuerza la revisión.
+  muestra su fecha de estreno y su temporada, y la app te avisa con una **notificación del
+  navegador** cuando (a) lo que guardaste sin fecha ya tiene fecha o (b) se estrena hoy. La
+  revisión se hace **una vez al día** (al abrir la app); el botón *Avisar si ya tienen fecha*
+  pide el permiso y fuerza la revisión.
 
 ## Cuenta: MyAnimeList (oculto de momento)
 

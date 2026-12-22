@@ -245,42 +245,62 @@ function updateNotifyBtn() {
  *  Solo se revisa una vez al día (salvo que se pida a mano). */
 async function checkDates(force = false) {
   const last = Number(localStorage.getItem(S.lastCheck) || 0);
-  if (!force && Date.now() - last < 24 * 3600e3) return;
+  const hoy = new Date();
+  const mismoDia = last && new Date(last).toDateString() === hoy.toDateString();
+  if (!force && mismoDia) return;
   localStorage.setItem(S.lastCheck, String(Date.now()));
 
+  // 1) los que guardaste sin fecha: ¿ya tienen fecha?
   const pending = Object.values(state.list).filter((e) => e.anilist && !e.start?.year && !e.notified);
-  if (!pending.length) return;
-  const parts = pending.map((e, i) =>
-    `m${i}: Media(id: ${e.anilist}) { id startDate { year month day } season seasonYear }`);
-  let data;
-  try {
-    data = await gql(`query {${parts.join(' ')}}`, {}, null, 0);
-  } catch { return; }
-
   const changes = [];
-  pending.forEach((e, i) => {
-    const m = data['m' + i];
-    if (!m?.startDate?.year) return; // sigue sin fecha: se vuelve a mirar la próxima vez
-    e.start = m.startDate;
-    e.season = m.season;
-    e.seasonYear = m.seasonYear;
-    e.notified = true;
-    if (e.noDate) changes.push({ title: e.title, date: fmtDate(m.startDate) });
-  });
+  if (pending.length) {
+    const parts = pending.map((e, i) =>
+      `m${i}: Media(id: ${e.anilist}) { id startDate { year month day } season seasonYear }`);
+    try {
+      const data = await gql(`query {${parts.join(' ')}}`, {}, null, 0);
+      pending.forEach((e, i) => {
+        const m = data['m' + i];
+        if (!m?.startDate?.year) return; // sigue sin fecha: se vuelve a mirar la próxima vez
+        e.start = m.startDate;
+        e.season = m.season;
+        e.seasonYear = m.seasonYear;
+        e.notified = true;
+        if (e.noDate) changes.push({ title: e.title, date: fmtDate(m.startDate) });
+      });
+    } catch { /* sin conexión: se intentará mañana */ }
+  }
+
+  // 2) los de tu lista que se estrenan hoy
+  const estrenos = [];
+  for (const e of Object.values(state.list)) {
+    if (e.premiered || !e.start?.year || !e.start?.month || !e.start?.day) continue;
+    if (e.start.year === hoy.getFullYear() && e.start.month === hoy.getMonth() + 1 && e.start.day === hoy.getDate()) {
+      e.premiered = true;
+      estrenos.push(e.title);
+    }
+  }
   saveList();
   renderList();
   updateNotifyBtn();
-  if (!changes.length) {
+
+  if (!changes.length && !estrenos.length) {
     if (force) msg(pending.length ? 'Nada nuevo: tus animes sin fecha siguen sin fecha.' : 'Nada que revisar.');
     return;
   }
 
-  msg(`${changes.length} de tus animes ya tienen fecha: ${changes.map((c) => c.title).join(', ')}`);
+  const lineas = [
+    ...changes.map((c) => `${c.title} — ya tiene fecha: ${c.date}`),
+    ...estrenos.map((t) => `¡${t} se estrena hoy!`)
+  ];
+  const partes = [];
+  if (changes.length) partes.push(`${changes.length} ya tienen fecha`);
+  if (estrenos.length) partes.push(`${estrenos.length} se ${estrenos.length === 1 ? 'estrena' : 'estrenan'} hoy`);
+  msg(partes.join(' · '));
+
   if ('Notification' in window && Notification.permission === 'granted') {
-    new Notification('Ya tienen fecha', {
-      body: changes.map((c) => `${c.title} — ${c.date}`).join('\n'),
-      icon: 'icons/icon-192.png'
-    });
+    const titulo = changes.length && estrenos.length ? 'Novedades en tu lista'
+      : (estrenos.length ? '¡Se estrena hoy!' : 'Ya tienen fecha');
+    new Notification(titulo, { body: lineas.join('\n'), icon: 'icons/icon-192.png' });
   }
 }
 
@@ -318,7 +338,12 @@ function mediaFrom(m) {
 /** Cuándo sale: fecha exacta si la hay, y su temporada. */
 function entryWhen(e) {
   const season = e.season ? `${SEASON_NAMES[e.season]} ${e.seasonYear || ''}`.trim() : '';
-  if (e.start?.year) return season ? `${fmtDate(e.start)} · ${season}` : fmtDate(e.start);
+  if (e.start?.year) {
+    const hoy = new Date();
+    const esHoy = e.start.year === hoy.getFullYear() && e.start.month === hoy.getMonth() + 1 && e.start.day === hoy.getDate();
+    if (esHoy) return '¡se estrena hoy!';
+    return season ? `${fmtDate(e.start)} · ${season}` : fmtDate(e.start);
+  }
   if (season) return `${season} · sin fecha exacta`;
   return 'sin fecha';
 }
