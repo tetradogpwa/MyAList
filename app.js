@@ -155,12 +155,14 @@ function card(m, saved) {
 }
 
 /** AniList a veces duplica la misma serie; nos quedamos con una entrada. */
-function dedupe(list) {
-  const seen = new Set();
+const titleKey = (m) => (m.title?.romaji || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+function dedupe(list, seen = new Set()) {
   return list.filter((m) => {
-    const key = (m.title?.romaji || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-    if (!key || seen.has(key)) return false;
+    const key = titleKey(m);
+    if (!key || seen.has(key) || seen.has(String(m.id))) return false;
     seen.add(key);
+    seen.add(String(m.id));
     return true;
   });
 }
@@ -212,15 +214,17 @@ async function loadTab(tab, append = false) {
   try {
     let data, cacheKey;
     if (tab === 'now') {
-      cacheKey = `now.${state.season.season}.${state.season.year}`;
+      cacheKey = `now.${state.season.season}.${state.season.year}.p${state.page[tab]}`;
       data = await gql(Q_NOW, { season: state.season.season, year: state.season.year, page: state.page[tab] },
         cacheKey, 3 * 3600e3);
       $('#seasonLabel').textContent = `${SEASON_NAMES[state.season.season]} ${state.season.year}`;
     } else {
-      cacheKey = 'next';
+      cacheKey = `next.p${state.page[tab]}`;
       data = await gql(Q_NEXT, { page: state.page[tab] }, cacheKey, 12 * 3600e3);
     }
-    const media = dedupe(data.Page.media);
+    const seen = new Set();
+    state.items[tab].forEach((m) => { seen.add(titleKey(m)); seen.add(String(m.id)); });
+    const media = dedupe(data.Page.media, seen);
     media.forEach((m) => { state.known[m.id] = mediaFrom(m); });
     state.items[tab] = append ? [...state.items[tab], ...media] : media;
     state.hasMore[tab] = data.Page.pageInfo.hasNextPage;
@@ -362,7 +366,9 @@ $('#nextSeason').addEventListener('click', () => {
 });
 $('#refresh').addEventListener('click', () => {
   Object.keys(localStorage).filter((k) => k.startsWith(S.cache)).forEach((k) => localStorage.removeItem(k));
-  loadTab(state.tab === 'list' ? 'now' : state.tab);
+  const tab = state.tab === 'list' ? 'now' : state.tab;
+  state.page[tab] = 1;
+  loadTab(tab);
 });
 $('#more-now').addEventListener('click', () => { state.page.now++; loadTab('now', true); });
 $('#more-next').addEventListener('click', () => { state.page.next++; loadTab('next', true); });
