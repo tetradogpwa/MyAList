@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Temporada Anime</title>
 <meta name="theme-color" content="#12131f">
-<meta name="description" content="Animes de la temporada, próximos y tu lista de planificados.">
+<meta name="description" content="Animes de cada temporada, los que aún no tienen fecha y tu lista de planificados.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -14,14 +14,16 @@
 <body>
 <header>
   <div class="brand">
+    <button id="menuBtn" class="ghost menu-btn" hidden aria-label="Ver temporadas">☰</button>
     <h1>Temporada<span>Anime</span></h1>
     <button id="acctBtn" class="ghost" aria-expanded="false">Cuenta</button>
   </div>
-  <nav id="tabs">
-    <button data-tab="now" class="active">Temporada</button>
-    <button data-tab="next">Próximos</button>
-    <button data-tab="list">Mi lista <span id="listCount" class="badge">0</span></button>
+  <nav class="navrow">
+    <div id="tabs" class="tabs-scroll"></div>
+    <button data-tab="none" class="tab fixed">Later</button>
+    <button data-tab="list" class="tab fixed">Mi lista <span id="listCount" class="badge">0</span></button>
   </nav>
+  <div id="menu" class="menu" hidden></div>
   <div id="acct" class="acct" hidden>
     <p id="acctState" class="hint">Sin conectar.</p>
     <label class="hint">Client ID de AniList (crea una app en anilist.co/settings/developer)
@@ -36,26 +38,14 @@
 </header>
 
 <main>
-  <section id="panel-now">
+  <section id="panel-main">
     <div class="toolbar">
-      <button id="prevSeason" class="ghost" aria-label="Temporada anterior">◀</button>
-      <strong id="seasonLabel">…</strong>
-      <button id="nextSeason" class="ghost" aria-label="Temporada siguiente">▶</button>
+      <strong id="tabLabel">…</strong>
       <span class="spacer"></span>
       <button id="refresh" class="ghost">Actualizar</button>
     </div>
-    <div id="grid-now" class="grid"></div>
-    <button id="more-now" class="more" hidden>Cargar más</button>
-  </section>
-
-  <section id="panel-next" hidden>
-    <div class="toolbar">
-      <strong>Anunciados</strong>
-      <span class="hint">lo más cercano primero · los que aún no tienen fecha, al final</span>
-    </div>
-    <div id="grid-next" class="grid"></div>
-    <button id="more-next" class="more" hidden>Cargar más</button>
-    <p class="hint center">Para ver una temporada entera (incluida la próxima), usa ◀ ▶ en <em>Temporada</em>.</p>
+    <div id="grid" class="grid"></div>
+    <button id="more" class="more" hidden>Cargar más</button>
   </section>
 
   <section id="panel-list" hidden>

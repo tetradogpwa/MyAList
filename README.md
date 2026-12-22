@@ -2,9 +2,13 @@
 
 PWA estática (sin build, sin dependencias) que muestra:
 
-- **Temporada actual**: animes de la última temporada, con flechas para ir a la anterior/siguiente.
-- **Próximos**: animes anunciados que aún no tienen fecha (`status: NOT_YET_RELEASED` en AniList).
+- **Una pestaña por temporada** (Invierno 2026 … Invierno 2029). Solo aparecen las temporadas que
+  ya tienen animes: se comprueba con una única consulta a AniList al abrir la app.
+- **Later**: los animes anunciados que todavía **no tienen fecha** de estreno.
 - **Mi lista**: los animes que marcas como *planificados*, guardados en `localStorage`.
+
+En móvil (≤620 px) las temporadas van a un menú ☰; si caben todas en la barra, se muestran
+directamente como pestañas.
 
 Opcionalmente puedes **conectar tu cuenta de AniList** para sincronizar esa lista con tu perfil
 (importar y subir estados *Planificado / Viendo / Completado*).

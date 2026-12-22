@@ -17,17 +17,18 @@ const FRAG = `fragment MF on Media {
   nextAiringEpisode { episode airingAt }
 }`;
 
-const Q_NOW = `query($season: MediaSeason, $year: Int, $page: Int) {
+const Q_SEASON = `query($season: MediaSeason, $year: Int, $page: Int) {
   Page(page: $page, perPage: 24) {
     pageInfo { total currentPage hasNextPage }
     media(type: ANIME, season: $season, seasonYear: $year, isAdult: false, sort: POPULARITY_DESC) { ...MF }
   }
 }`;
 
-const Q_NEXT = `query($page: Int) {
+// startDate_lesser en el servidor = "sin fecha": AniList trata la fecha nula como anterior a 1970.
+const Q_LATER = `query($page: Int) {
   Page(page: $page, perPage: 24) {
     pageInfo { total currentPage hasNextPage }
-    media(type: ANIME, status: NOT_YET_RELEASED, isAdult: false, sort: POPULARITY_DESC) { ...MF }
+    media(type: ANIME, status: NOT_YET_RELEASED, isAdult: false, startDate_lesser: 1970, sort: POPULARITY_DESC) { ...MF }
   }
 }`;
 
@@ -53,12 +54,13 @@ const STATUS_LABELS = {
   PAUSED: 'Pausado', DROPPED: 'Abandonado'
 };
 
+const SEASON_NAMES = { WINTER: 'Invierno', SPRING: 'Primavera', SUMMER: 'Verano', FALL: 'Otoño' };
+
 const state = {
-  tab: 'now',
-  season: seasonOf(new Date()),
-  page: { now: 1, next: 1 },
-  hasMore: { now: true, next: true },
-  items: { now: [], next: [] },
+  tab: null,
+  tabs: buildTabs(),
+  data: {}, // id de pestaña -> { items, page, hasMore, loaded }
+  hasItems: null, // id de temporada -> ¿tiene animes?
   known: {}, // ficha (id, mal, title, cover, format, eps) de cada anime visto, para re-guardarlo
   list: loadJson(S.list, {}),
   token: localStorage.getItem(S.token),
@@ -91,7 +93,22 @@ function shiftSeason({ season, year }, delta) {
   return { season: order[(i + 4) % 4], year: year + Math.floor(i / 4) };
 }
 
-const SEASON_NAMES = { WINTER: 'Invierno', SPRING: 'Primavera', SUMMER: 'Verano', FALL: 'Otoño' };
+/** Una pestaña por temporada: las 4 anteriores, la actual y las 8 siguientes. */
+function buildTabs() {
+  const cur = seasonOf(new Date());
+  const tabs = [];
+  for (let i = -4; i <= 8; i++) {
+    const s = shiftSeason(cur, i);
+    tabs.push({
+      id: `s.${s.season}.${s.year}`,
+      label: `${SEASON_NAMES[s.season]} ${s.year}`,
+      season: s.season,
+      year: s.year,
+      current: i === 0
+    });
+  }
+  return tabs;
+}
 
 /** Consulta GraphQL con caché en localStorage: funciona sin conexión y tolera el rate limit. */
 async function gql(query, variables = {}, cacheKey = null, ttl = 0, token = null) {
@@ -138,7 +155,6 @@ function mediaFrom(m) {
 function card(m, saved) {
   const studios = m.studios?.nodes?.map((s) => s.name).join(', ') || '';
   const mal = m.idMal ? `<a href="https://myanimelist.net/anime/${m.idMal}" target="_blank" rel="noopener">MAL</a>` : '';
-  const score = m.averageScore ? `★ ${m.averageScore}` : '';
   const next = m.nextAiringEpisode ? `· próx. ep ${m.nextAiringEpisode.episode}` : '';
   return `
   <article class="card" data-id="${m.id}">
@@ -146,7 +162,7 @@ function card(m, saved) {
     <div class="info">
       <h3>${esc(mediaTitle(m))}</h3>
       <p class="meta">${esc(m.format || '')}${m.episodes ? ` · ${m.episodes} eps` : ''}${m.duration ? ` · ${m.duration} min` : ''}
-        ${m.averageScore ? ` · ${score}` : ''} ${mal}</p>
+        ${m.averageScore ? ` · ★ ${m.averageScore}` : ''} ${mal}</p>
       <p class="sub">${esc(studios)}${studios && m.genres?.length ? ' · ' : ''}${esc((m.genres || []).slice(0, 3).join(', '))}</p>
       <p class="sub">${esc(fmtDate(m.startDate))}${next ? esc(next) : ''}</p>
       <button class="save ${saved ? 'on' : ''}" data-save="${m.id}">${saved ? 'Guardado ✓' : 'Guardar'}</button>
@@ -156,12 +172,6 @@ function card(m, saved) {
 
 /** AniList a veces duplica la misma serie; nos quedamos con una entrada. */
 const titleKey = (m) => (m.title?.romaji || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-
-/** Orden por estreno: los que tienen fecha van primero (próximos), los sin fecha al final. */
-const dateKey = (m) => {
-  const d = m.startDate || {};
-  return d.year ? d.year * 10000 + (d.month || 1) * 100 + (d.day || 1) : Infinity;
-};
 
 function dedupe(list, seen = new Set()) {
   return list.filter((m) => {
@@ -173,17 +183,56 @@ function dedupe(list, seen = new Set()) {
   });
 }
 
-function renderGrid(tab) {
-  const grid = $(`#grid-${tab}`);
-  const media = state.items[tab];
-  grid.innerHTML = media.map((m) => card(m, !!state.list[m.id])).join('');
-  $(`#more-${tab}`).hidden = !state.hasMore[tab];
+function renderTabs() {
+  $('#tabs').innerHTML = visibleTabs().map((t) => `
+    <button class="tab ${t.current ? 'current' : ''} ${t.id === state.tab ? 'active' : ''}" data-tab="${t.id}">${t.label}</button>
+  `).join('');
+  document.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  fitStrip();
+}
+
+/** Temporadas que tienen contenido: se ocultan las vacías (la actual siempre se muestra). */
+function visibleTabs() {
+  if (!state.hasItems) return state.tabs;
+  return state.tabs.filter((t) => state.hasItems[t.id] !== false || t.current);
+}
+
+function renderMenu() {
+  $('#menu').innerHTML =
+    visibleTabs().map((t) => `<button data-tab="${t.id}" class="${t.id === state.tab ? 'active' : ''} ${t.current ? 'current' : ''}">${t.label}</button>`).join('') +
+    `<button data-tab="none" class="${state.tab === 'none' ? 'active' : ''}">Later · sin fecha</button>` +
+    `<button data-tab="list" class="${state.tab === 'list' ? 'active' : ''}">Mi lista (${Object.keys(state.list).length})</button>`;
+}
+
+/** En móvil, si todas las temporadas con contenido caben se muestran; si no, menú ☰. */
+function fitStrip() {
+  const strip = $('#tabs');
+  if (!window.matchMedia('(max-width: 620px)').matches) {
+    strip.classList.remove('fits', 'measuring');
+    $('#menuBtn').hidden = true;
+    return;
+  }
+  strip.classList.add('measuring');
+  strip.classList.remove('fits');
+  const overflow = strip.scrollWidth > strip.clientWidth + 4;
+  strip.classList.remove('measuring');
+  strip.classList.toggle('fits', !overflow);
+  $('#menuBtn').hidden = !overflow;
 }
 
 function updateCounts() {
   const n = Object.keys(state.list).length;
   $('#listCount').textContent = n;
   $('#listEmpty').hidden = n > 0;
+}
+
+function renderGrid(id) {
+  const d = state.data[id];
+  const items = d?.items || [];
+  $('#grid').innerHTML = items.length
+    ? items.map((m) => card(m, !!state.list[m.id])).join('')
+    : (d?.loaded ? '<p class="hint center">Todavía no hay animes en esta temporada.</p>' : '');
+  $('#more').hidden = !d?.hasMore;
 }
 
 function renderList() {
@@ -215,30 +264,62 @@ function msg(text, isErr = false) {
   if (text) setTimeout(() => { el.hidden = true; }, 4000);
 }
 
-async function loadTab(tab, append = false) {
-  const grid = $(`#grid-${tab}`);
+/** Una sola consulta comprueba qué temporadas tienen animes (para no mostrar pestañas vacías). */
+async function loadSeasonIndex() {
+  const parts = state.tabs.map((t, i) =>
+    `s${i}: Page(perPage:1){media(type:ANIME,season:${t.season},seasonYear:${t.year},isAdult:false){id}}`);
+  const data = await gql(`query {${parts.join(' ')}}`, {}, 'seasonIndex', 24 * 3600e3);
+  const v = {};
+  state.tabs.forEach((t, i) => { v[t.id] = (data['s' + i]?.media || []).length > 0; });
+  state.hasItems = v;
+}
+
+async function loadTab(id, append = false) {
+  const d = state.data[id] || (state.data[id] = { items: [], page: 1, hasMore: true, loaded: false });
+  const later = id === 'none';
+  const tab = state.tabs.find((t) => t.id === id);
+  const page = append ? d.page + 1 : 1;
+  const variables = later ? { page } : { season: tab.season, year: tab.year, page };
+  const query = later ? Q_LATER : Q_SEASON;
+  const ttl = later ? 12 * 3600e3 : 3 * 3600e3;
   try {
-    let data, cacheKey;
-    if (tab === 'now') {
-      cacheKey = `now.${state.season.season}.${state.season.year}.p${state.page[tab]}`;
-      data = await gql(Q_NOW, { season: state.season.season, year: state.season.year, page: state.page[tab] },
-        cacheKey, 3 * 3600e3);
-      $('#seasonLabel').textContent = `${SEASON_NAMES[state.season.season]} ${state.season.year}`;
-    } else {
-      cacheKey = `next.p${state.page[tab]}`;
-      data = await gql(Q_NEXT, { page: state.page[tab] }, cacheKey, 12 * 3600e3);
-    }
+    const data = await gql(query, variables, `${id}.p${page}`, ttl);
     const seen = new Set();
-    state.items[tab].forEach((m) => { seen.add(titleKey(m)); seen.add(String(m.id)); });
+    d.items.forEach((m) => { seen.add(titleKey(m)); seen.add(String(m.id)); });
     const media = dedupe(data.Page.media, seen);
     media.forEach((m) => { state.known[m.id] = mediaFrom(m); });
-    state.items[tab] = append ? [...state.items[tab], ...media] : media;
-    if (tab === 'next') state.items[tab].sort((a, b) => dateKey(a) - dateKey(b));
-    state.hasMore[tab] = data.Page.pageInfo.hasNextPage;
-    renderGrid(tab);
+    d.items = append ? [...d.items, ...media] : media;
+    d.page = page;
+    d.hasMore = data.Page.pageInfo.hasNextPage;
+    d.loaded = true;
+    renderGrid(id);
   } catch (e) {
     msg('Error de AniList: ' + e.message, true);
   }
+}
+
+function showTab(id) {
+  $('#menu').hidden = true;
+  if (id === 'list') {
+    state.tab = 'list';
+    renderTabs();
+    $('#panel-main').hidden = true;
+    $('#panel-list').hidden = false;
+    renderList();
+    renderMenu();
+    return;
+  }
+  state.tab = id;
+  $('#panel-main').hidden = false;
+  $('#panel-list').hidden = true;
+  renderTabs();
+  $('#tabLabel').textContent = id === 'none'
+    ? 'Anunciados, aún sin fecha de estreno'
+    : state.tabs.find((t) => t.id === id).label;
+  const d = state.data[id] || (state.data[id] = { items: [], page: 1, hasMore: true, loaded: false });
+  renderGrid(id);
+  renderMenu();
+  if (!d.loaded) loadTab(id);
 }
 
 function toggleSave(id, info) {
@@ -302,7 +383,7 @@ async function sync() {
       await gql(M_SAVE, { mediaId: e.id, status: e.status }, null, 0, state.token);
       e.dirty = false;
       ok++;
-    } catch (err) { fail++; }
+    } catch { fail++; }
   }
   saveList();
   try {
@@ -328,16 +409,6 @@ async function sync() {
 
 /* ---------- Arranque ---------- */
 
-function showTab(tab) {
-  state.tab = tab;
-  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-  $('#panel-now').hidden = tab !== 'now';
-  $('#panel-next').hidden = tab !== 'next';
-  $('#panel-list').hidden = tab !== 'list';
-  if (tab === 'next' && !state.items.next.length) loadTab('next');
-  if (tab === 'list') renderList();
-}
-
 document.addEventListener('click', (e) => {
   const save = e.target.closest('[data-save]');
   if (save) {
@@ -345,7 +416,7 @@ document.addEventListener('click', (e) => {
     toggleSave(id, state.known[id] || state.list[id] || { id });
     return;
   }
-  const tab = e.target.closest('#tabs button');
+  const tab = e.target.closest('[data-tab]');
   if (tab) showTab(tab.dataset.tab);
 });
 
@@ -359,26 +430,14 @@ document.addEventListener('change', (e) => {
   saveList();
 });
 
-$('#prevSeason').addEventListener('click', () => {
-  state.season = shiftSeason(state.season, -1);
-  state.page.now = 1;
-  state.items.now = [];
-  loadTab('now');
-});
-$('#nextSeason').addEventListener('click', () => {
-  state.season = shiftSeason(state.season, 1);
-  state.page.now = 1;
-  state.items.now = [];
-  loadTab('now');
-});
+$('#more').addEventListener('click', () => loadTab(state.tab, true));
 $('#refresh').addEventListener('click', () => {
   Object.keys(localStorage).filter((k) => k.startsWith(S.cache)).forEach((k) => localStorage.removeItem(k));
-  const tab = state.tab === 'list' ? 'now' : state.tab;
-  state.page[tab] = 1;
-  loadTab(tab);
+  if (state.tab === 'list') return;
+  const d = state.data[state.tab];
+  d.page = 1;
+  loadTab(state.tab);
 });
-$('#more-now').addEventListener('click', () => { state.page.now++; loadTab('now', true); });
-$('#more-next').addEventListener('click', () => { state.page.next++; loadTab('next', true); });
 $('#acctBtn').addEventListener('click', () => {
   const p = $('#acct');
   p.hidden = !p.hidden;
@@ -407,10 +466,19 @@ $('#export').addEventListener('click', () => {
   URL.revokeObjectURL(a.href);
 });
 
+$('#menuBtn').addEventListener('click', () => {
+  const m = $('#menu');
+  m.hidden = !m.hidden;
+  if (!m.hidden) renderMenu();
+});
+window.addEventListener('resize', fitStrip);
+
 handleTokenFragment();
 refreshUser();
-loadTab('now');
 updateCounts();
+loadSeasonIndex()
+  .catch(() => {}) // si falla, se muestran todas las temporadas
+  .finally(() => showTab(state.tabs.find((t) => t.current).id));
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
