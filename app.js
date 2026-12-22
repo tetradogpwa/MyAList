@@ -39,7 +39,9 @@ const Q_LATER = `query($page: Int) {
 const MAL_STATUS = { PLANNING: 'plan_to_watch', CURRENT: 'watching', COMPLETED: 'completed' };
 const MAL_STATUS_BACK = { plan_to_watch: 'PLANNING', watching: 'CURRENT', completed: 'COMPLETED' };
 
-const SEASON_NAMES = { WINTER: 'Invierno', SPRING: 'Primavera', SUMMER: 'Verano', FALL: 'Otoño' };
+// Lógica de temporadas y fechas (core.js, compartida con el service worker)
+const { SEASON_NAMES, seasonOf, shiftSeason, buildSeasons, fmtDate } = Core;
+
 
 const state = {
   tab: 'season', // 'season' | 'none' | 'list'
@@ -121,31 +123,6 @@ async function registerPeriodicSync() {
   } catch { return false; }
 }
 
-function seasonOf(d) {
-  const m = d.getMonth() + 1, y = d.getFullYear();
-  if (m <= 3) return { season: 'WINTER', year: y };
-  if (m <= 6) return { season: 'SPRING', year: y };
-  if (m <= 9) return { season: 'SUMMER', year: y };
-  if (m <= 11) return { season: 'FALL', year: y };
-  return { season: 'WINTER', year: y + 1 }; // diciembre pertenece al invierno del año siguiente en AniList
-}
-
-function shiftSeason({ season, year }, delta) {
-  const order = ['WINTER', 'SPRING', 'SUMMER', 'FALL'];
-  const i = order.indexOf(season) + delta;
-  return { season: order[(i + 4) % 4], year: year + Math.floor(i / 4) };
-}
-
-/** Catálogo de temporadas alrededor de la actual (las 4 antes y las 8 después). */
-function buildSeasons() {
-  const cur = seasonOf(new Date());
-  const list = [];
-  for (let i = -4; i <= 8; i++) {
-    const s = shiftSeason(cur, i);
-    list.push({ id: `s.${s.season}.${s.year}`, season: s.season, year: s.year, label: `${SEASON_NAMES[s.season]} ${s.year}` });
-  }
-  return list;
-}
 
 /** Consulta GraphQL con caché en localStorage: funciona sin conexión y tolera el rate limit. */
 async function gql(query, variables = {}, cacheKey = null, ttl = 0) {
@@ -327,11 +304,11 @@ async function checkDates(force = false) {
   // 2) los de tu lista que se estrenan hoy, o que se te han pasado sin que vieras el aviso
   const estrenos = [];
   for (const e of Object.values(state.list)) {
-    if (e.premiered || !e.start?.year || !e.start?.month || !e.start?.day) continue;
-    const dia = new Date(e.start.year, e.start.month - 1, e.start.day);
-    if (dia > hoy) continue; // todavía no
+    if (e.premiered) continue;
+    const est = Core.premiered(e.start, hoy);
+    if (!est) continue; // todavía no
     e.premiered = true;
-    estrenos.push({ title: e.title, hoy: dia.toDateString() === hoy.toDateString(), date: fmtDate(e.start) });
+    estrenos.push({ title: e.title, hoy: est === 'hoy', date: fmtDate(e.start) });
   }
   saveList();
   renderList();
@@ -395,12 +372,6 @@ async function updateBgStatus() {
 
 /* ---------- Interfaz ---------- */
 
-function fmtDate(d) {
-  if (!d || !d.year) return 'sin fecha';
-  const mes = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-  return d.month ? `${d.day || '?'} ${mes[d.month - 1]} ${d.year}` : String(d.year);
-}
-
 function mediaTitle(m) {
   return m.title?.english || m.title?.romaji || m.title?.native || 'Sin título';
 }
@@ -424,18 +395,6 @@ function mediaFrom(m) {
   };
 }
 
-/** Cuándo sale: fecha exacta si la hay, y su temporada. */
-function entryWhen(e) {
-  const season = e.season ? `${SEASON_NAMES[e.season]} ${e.seasonYear || ''}`.trim() : '';
-  if (e.start?.year) {
-    const hoy = new Date();
-    const esHoy = e.start.year === hoy.getFullYear() && e.start.month === hoy.getMonth() + 1 && e.start.day === hoy.getDate();
-    if (esHoy) return '¡se estrena hoy!';
-    return season ? `${fmtDate(e.start)} · ${season}` : fmtDate(e.start);
-  }
-  if (season) return `${season} · sin fecha exacta`;
-  return 'sin fecha';
-}
 
 function card(m, saved) {
   const studios = m.studios?.nodes?.map((s) => s.name).join(', ') || '';
@@ -491,7 +450,7 @@ function renderList() {
       <div class="info">
         <h3>${esc(e.title)}</h3>
         <p class="meta">${esc(e.format || '')}${e.eps ? ` · ${e.eps} eps` : ''}${e.mal ? ` · <a href="https://myanimelist.net/anime/${e.mal}" target="_blank" rel="noopener">MAL</a>` : ''}</p>
-        <p class="sub">${esc(entryWhen(e))}</p>
+        <p class="sub">${esc(Core.cuandoSale(e))}</p>
         <button class="save on" data-save="${esc(e.key)}">Quitar</button>
       </div>
     </article>`).join('');

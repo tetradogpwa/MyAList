@@ -1,0 +1,9 @@
+{
+  "name": "myalist-pwa",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PWA de animes por temporada con lista de planificados y avisos de estreno",
+  "scripts": {
+    "test": "node test/core.test.js && node worker/worker.test.mjs"
+  }
+}

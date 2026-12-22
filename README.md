@@ -43,12 +43,24 @@ consultas de `gql()` por llamadas al proxy.
 
 ```bash
 cd Proyectos/AnimeSeason-PWA
-python3 -m http.server 8080     # http://localhost:8080
+python3 serve.py 8080          # http://localhost:8080  (sin caché: ves siempre lo último)
 ```
+
+> `serve.py` es un `http.server` con `Cache-Control: no-store`. Con el de Python a secas, el
+> navegador cachea los ficheros y te enseña versiones viejas al retocar el código.
 
 Desde el móvil o el navegador, "Instalar aplicación" (Chrome/Edge: icono en la barra de
 direcciones). El service worker cachea el shell y los datos se cachean en `localStorage`, así que
 la app abre sin conexión.
+
+## Tests
+
+```bash
+npm test
+```
+
+Sin dependencias: `test/core.test.js` (temporadas, fechas, textos de la tarjeta y comprobaciones
+de los ficheros) y `worker/worker.test.mjs` (login PKCE, canje del código y proxy de la API).
 
 ## Despliegue
 
@@ -62,8 +74,11 @@ sirve la raíz del repo y usa `/` como *branch* de publicación.
 | `index.html` | estructura de la app |
 | `style.css` | estilos (tema oscuro) |
 | `app.js` | datos, render, lista local y avisos |
+| `core.js` | lógica de temporadas y fechas (la usan la app, el SW y los tests) |
 | `idb.js` | espejo de la lista en IndexedDB (lo lee el service worker) |
 | `sw.js` | service worker: offline, caché de portadas y revisión en segundo plano |
+| `serve.py` | servidor local sin caché |
+| `test/` | tests de la lógica (`npm test`) |
 | `manifest.webmanifest` | datos de instalación |
 | `icons/` | iconos PNG + SVG |
 | `worker/` | proxy de MyAnimeList (Cloudflare Worker) |

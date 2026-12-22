@@ -1,10 +1,10 @@
-importScripts('idb.js');
+importScripts('idb.js', 'core.js');
 
 const CACHE = 'asp-v2';
 const IMG_CACHE = 'asp-img-v1';
 const MAX_IMAGES = 300; // portada ≈ 100-300 KB; el navegador también recorta solo
 const SHELL = [
-  './', './index.html', './style.css', './app.js', './idb.js',
+  './', './index.html', './style.css', './app.js', './core.js', './idb.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon.svg'
 ];
 
@@ -89,23 +89,17 @@ async function imgEsVieja(url) {
 }
 
 /* ---------- Revisión en segundo plano ---------- */
-
-const fmtDate = (d) => {
-  const mes = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-  return d.year ? `${d.day || '?'} ${mes[(d.month || 1) - 1]} ${d.year}` : '';
-};
-
-/** Comprueba la lista guardada: fechas nuevas y estrenos de hoy. */
+/** Comprueba la lista guardada: fechas nuevas y estrenos de hoy o ya pasados. */
 async function revisarLista() {
-  const list = await self.mirror.getAll();
-  const meta = list.find((e) => e.key === '__meta__');
-  const rows = list.filter((e) => e.key !== '__meta__');
-  if (!rows.length) return;
+  const all = await self.mirror.getAll();
+  const meta = all.find((e) => e.key === '__meta__');
+  const list = all.filter((e) => e.key !== '__meta__');
+  if (!list.length) return;
   // no repetir la comprobación cada vez que se sincroniza
   if (meta && Date.now() - (meta.at || 0) < 3600e3) return;
 
   const cambios = [];
-  const sinFecha = rows.filter((e) => e.anilist && !e.start?.year && !e.notified);
+  const sinFecha = list.filter((e) => e.anilist && !e.start?.year && !e.notified);
   if (sinFecha.length) {
     const parts = sinFecha.map((e, i) =>
       `m${i}: Media(id: ${e.anilist}) { id startDate { year month day } season seasonYear }`);
@@ -131,11 +125,11 @@ async function revisarLista() {
   const hoy = new Date();
   const estrenos = [];
   for (const e of list) {
-    if (e.premiered || !e.start?.year || !e.start?.month || !e.start?.day) continue;
-    const dia = new Date(e.start.year, e.start.month - 1, e.start.day);
-    if (dia > hoy) continue; // todavía no
+    if (e.premiered) continue;
+    const est = Core.premiered(e.start, hoy);
+    if (!est) continue; // todavía no
     e.premiered = true;
-    e.hoy = dia.toDateString() === hoy.toDateString();
+    e.hoy = est === 'hoy';
     estrenos.push(e);
   }
 
@@ -146,8 +140,8 @@ async function revisarLista() {
   await self.mirror.putAll([...rows, { key: '__meta__', at: Date.now() }]);
 
   const lineas = [
-    ...cambios.map((e) => `${e.title} — ya tiene fecha: ${fmtDate(e.start)}`),
-    ...estrenos.map((e) => (e.hoy ? `¡${e.title} se estrena hoy!` : `${e.title} ya se ha estrenado (el ${fmtDate(e.start)}) y no te avisamos`))
+    ...cambios.map((e) => `${e.title} — ya tiene fecha: ${Core.fmtDate(e.start)}`),
+    ...estrenos.map((e) => (e.hoy ? `¡${e.title} se estrena hoy!` : `${e.title} ya se ha estrenado (el ${Core.fmtDate(e.start)}) y no te avisamos`))
   ];
   const titulo = cambios.length && estrenos.length ? 'Novedades en tu lista'
     : (estrenos.length
