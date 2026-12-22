@@ -228,13 +228,11 @@ function seasonsWithItems() {
   return state.seasons.filter((s) => state.hasItems[s.id] !== false);
 }
 
-/** Desplegable de temporadas: dentro, la seleccionada. */
+/** Desplegable de temporadas: solo temporadas, con la seleccionada marcada. */
 function renderMenu() {
   const current = `s.${state.season.season}.${state.season.year}`;
-  $('#menu').innerHTML =
-    seasonsWithItems().map((s) => `<button data-season="${s.id}" class="${s.id === current ? 'active current' : ''}">${s.label}</button>`).join('') +
-    `<button data-tab="none" class="${state.tab === 'none' ? 'active' : ''}">Later · sin fecha</button>` +
-    `<button data-tab="list" class="${state.tab === 'list' ? 'active' : ''}">Mi lista (${Object.keys(state.list).length})</button>`;
+  $('#menu').innerHTML = seasonsWithItems().map((s) =>
+    `<button data-season="${s.id}" class="${s.id === current ? 'active current' : ''}">${s.label}</button>`).join('');
 }
 
 function toggleMenu(force) {
