@@ -76,6 +76,7 @@ select {
 }
 .row { display: flex; gap: 8px; }
 .hint { color: var(--muted); font-size: 12.5px; }
+.hint.center { text-align: center; margin-top: 18px; }
 footer { text-align: center; color: var(--muted); font-size: 12px; padding: 20px 14px 30px; }
 footer a { color: var(--accent); }
 @media (max-width: 420px) { .grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); } }

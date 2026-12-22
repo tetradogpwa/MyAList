@@ -157,6 +157,12 @@ function card(m, saved) {
 /** AniList a veces duplica la misma serie; nos quedamos con una entrada. */
 const titleKey = (m) => (m.title?.romaji || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
+/** Orden por estreno: los que tienen fecha van primero (próximos), los sin fecha al final. */
+const dateKey = (m) => {
+  const d = m.startDate || {};
+  return d.year ? d.year * 10000 + (d.month || 1) * 100 + (d.day || 1) : Infinity;
+};
+
 function dedupe(list, seen = new Set()) {
   return list.filter((m) => {
     const key = titleKey(m);
@@ -227,6 +233,7 @@ async function loadTab(tab, append = false) {
     const media = dedupe(data.Page.media, seen);
     media.forEach((m) => { state.known[m.id] = mediaFrom(m); });
     state.items[tab] = append ? [...state.items[tab], ...media] : media;
+    if (tab === 'next') state.items[tab].sort((a, b) => dateKey(a) - dateKey(b));
     state.hasMore[tab] = data.Page.pageInfo.hasNextPage;
     renderGrid(tab);
   } catch (e) {
