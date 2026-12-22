@@ -64,7 +64,62 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
 function loadJson(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
 }
-const saveList = () => localStorage.setItem(S.list, JSON.stringify(state.list));
+const saveList = () => {
+  localStorage.setItem(S.list, JSON.stringify(state.list));
+  mirrorList();
+};
+
+/* ---------- Espejo en IndexedDB (lo lee el service worker) ---------- */
+
+let mirrorTimer;
+function mirrorList() {
+  clearTimeout(mirrorTimer);
+  mirrorTimer = setTimeout(() => {
+    const rows = Object.values(state.list).map((e) => ({
+      key: e.key, anilist: e.anilist, mal: e.mal, title: e.title,
+      start: e.start, season: e.season, seasonYear: e.seasonYear,
+      noDate: e.noDate, notified: e.notified, premiered: e.premiered
+    }));
+    self.mirror?.putAll(rows).catch(() => {});
+    // sincronización puntual: al volver la red, el SW revisa las fechas
+    navigator.serviceWorker?.ready
+      .then((reg) => reg.sync?.register('check-dates'))
+      .catch(() => {});
+  }, 400);
+}
+
+/** Trae del espejo lo que el service worker ya averiguó (fechas ya stitchadas). */
+async function mergeMirror() {
+  try {
+    const rows = await self.mirror.getAll();
+    let changed = false;
+    for (const r of rows) {
+      const e = state.list[r.key];
+      if (!e) continue;
+      if (r.start?.year && !e.start?.year) {
+        e.start = r.start; e.season = r.season; e.seasonYear = r.seasonYear; changed = true;
+      }
+      if (r.notified) e.notified = true;
+      if (r.premiered) e.premiered = true;
+    }
+    if (changed) saveList();
+  } catch { /* sinIndexedDB */ }
+}
+
+/** Revisión en segundo plano (Chrome/Android con la PWA instalada). */
+let bgSync = false;
+async function registerPeriodicSync() {
+  if (!('periodicSync' in navigator)) return false;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if (navigator.permissions) {
+      const st = await navigator.permissions.query({ name: 'periodic-background-sync' });
+      if (st.state !== 'granted') return false;
+    }
+    await reg.periodicSync.register('check-dates', { minInterval: 12 * 3600e3 });
+    return true;
+  } catch { return false; }
+}
 
 function seasonOf(d) {
   const m = d.getMonth() + 1, y = d.getFullYear();
@@ -233,9 +288,8 @@ function updateNotifyBtn() {
   b.hidden = false;
   b.disabled = false;
   const last = Number(localStorage.getItem(S.lastCheck) || 0);
-  b.title = last
-    ? `Última revisión: ${new Date(last).toLocaleDateString('es')}`
-    : 'Todavía no se ha revisado si tienen fecha';
+  b.title = (last ? `Última revisión: ${new Date(last).toLocaleDateString('es')}` : 'Todavía no se ha revisado si tienen fecha')
+    + (bgSync ? ' · revisión en segundo plano activa' : ' · la revisión en segundo plano depende del navegador');
   if (Notification.permission === 'granted') b.textContent = 'Comprobar fechas ahora';
   else if (Notification.permission === 'denied') b.textContent = 'Notificaciones bloqueadas';
   else b.textContent = 'Avisar si ya tienen fecha';
@@ -604,7 +658,11 @@ $('#notifyBtn').addEventListener('click', async () => {
   const p = await Notification.requestPermission();
   updateNotifyBtn();
   if (p === 'granted') {
-    msg('Avisos activados: te aviso cuando un anime guardado tenga fecha.');
+    bgSync = await registerPeriodicSync();
+    updateNotifyBtn();
+    msg(bgSync
+      ? 'Avisos activados: te aviso cuando un anime guardado tenga fecha, incluso con la app cerrada.'
+      : 'Avisos activados: te aviso cuando un anime guardado tenga fecha.');
     await checkDates(true);
   } else {
     msg('Sin permiso de notificaciones: no te podré avisar, pero la fecha se ve igualmente en Mi lista.', true);
@@ -622,13 +680,21 @@ $('#export').addEventListener('click', () => {
 state.seasons = buildSeasons();
 updateCounts();
 updateNotifyBtn();
-loadSeasonIndex()
-  .catch(() => {}) // si falla, se listan todas las temporadas
-  .finally(() => {
-    showTab('season');
-    checkDates(); // ¿ya tienen fecha los que guardé sin fecha?
-  });
+mergeMirror().finally(() => {
+  loadSeasonIndex()
+    .catch(() => {}) // si falla, se listan todas las temporadas
+    .finally(() => {
+      showTab('season');
+      checkDates(); // ¿ya tienen fecha los que guardé sin fecha?
+    });
+});
 
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js')
+    .then(() => registerPeriodicSync())
+    .catch(() => {});
+  // al tocar la notificación del SW, abrir la app en la lista
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data?.type === 'open-list') showTab('list');
+  });
 }

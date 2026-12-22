@@ -9,9 +9,12 @@ PWA estática (sin build, sin dependencias) que muestra:
 - **Later**: los animes anunciados que todavía **no tienen fecha** de estreno.
 - **Mi lista**: los animes que marcas como *planificados*, guardados en `localStorage`. Cada uno
   muestra su fecha de estreno y su temporada, y la app te avisa con una **notificación del
-  navegador** cuando (a) lo que guardaste sin fecha ya tiene fecha o (b) se estrena hoy. La
-  revisión se hace **una vez al día** (al abrir la app); el botón *Avisar si ya tienen fecha*
-  pide el permiso y fuerza la revisión.
+  navegador** cuando (a) lo que guardaste sin fecha ya tiene fecha o (b) se estrena hoy.
+- **Service worker**: además de la app sin conexión, el SW revisa tu lista en segundo plano
+  (Periodic Background Sync en Chrome/Android con la PWA instalada) y lanza la notificación
+  aunque la app esté cerrada. Para poder hacerlo, la lista se espeja en IndexedDB (`idb.js`).
+- **Portadas cacheadas**: el SW guarda las imágenes de AniList/MAL (las de todas las temporadas
+  que visites) y las refresca **una vez al día**, con un tope de 300 portadas.
 
 ## Cuenta: MyAnimeList (oculto de momento)
 
@@ -53,8 +56,9 @@ sirve la raíz del repo y usa `/` como *branch* de publicación.
 |---|---|
 | `index.html` | estructura de la app |
 | `style.css` | estilos (tema oscuro) |
-| `app.js` | datos, render, lista local y login de MAL |
-| `sw.js` | service worker (offline) |
+| `app.js` | datos, render, lista local y avisos |
+| `idb.js` | espejo de la lista en IndexedDB (lo lee el service worker) |
+| `sw.js` | service worker: offline, caché de portadas y revisión en segundo plano |
 | `manifest.webmanifest` | datos de instalación |
 | `icons/` | iconos PNG + SVG |
 | `worker/` | proxy de MyAnimeList (Cloudflare Worker) |
