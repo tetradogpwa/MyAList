@@ -13,6 +13,11 @@ PWA estática (sin build, sin dependencias) que muestra:
 - **Service worker**: además de la app sin conexión, el SW revisa tu lista en segundo plano
   (Periodic Background Sync en Chrome/Android con la PWA instalada) y lanza la notificación
   aunque la app esté cerrada. Para poder hacerlo, la lista se espeja en IndexedDB (`idb.js`).
+- **Te decimos si tu navegador lo permite**: al abrir *Mi lista* se consulta al navegador
+  (`periodicSync`, permiso de sincronización en segundo plano y permiso de notificaciones) y se
+  muestra el estado: si no hay avisos con la app cerrada, la app te recuerda que la abras de vez
+  en cuando y, al entrar, te avisa de lo que **se ha estrenado sin que vieras el aviso** (además
+  de lo que ya tiene fecha).
 - **Portadas cacheadas**: el SW guarda las imágenes de AniList/MAL (las de todas las temporadas
   que visites) y las refresca **una vez al día**, con un tope de 300 portadas.
 

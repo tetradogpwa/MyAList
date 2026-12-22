@@ -90,8 +90,6 @@ async function imgEsVieja(url) {
 
 /* ---------- Revisión en segundo plano ---------- */
 
-const esHoy = (d, hoy) => d.year === hoy.getFullYear() && d.month === hoy.getMonth() + 1 && d.day === hoy.getDate();
-
 const fmtDate = (d) => {
   const mes = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
   return d.year ? `${d.day || '?'} ${mes[(d.month || 1) - 1]} ${d.year}` : '';
@@ -134,10 +132,11 @@ async function revisarLista() {
   const estrenos = [];
   for (const e of list) {
     if (e.premiered || !e.start?.year || !e.start?.month || !e.start?.day) continue;
-    if (esHoy(e.start, hoy)) {
-      e.premiered = true;
-      estrenos.push(e);
-    }
+    const dia = new Date(e.start.year, e.start.month - 1, e.start.day);
+    if (dia > hoy) continue; // todavía no
+    e.premiered = true;
+    e.hoy = dia.toDateString() === hoy.toDateString();
+    estrenos.push(e);
   }
 
   if (!cambios.length && !estrenos.length) {
@@ -148,10 +147,13 @@ async function revisarLista() {
 
   const lineas = [
     ...cambios.map((e) => `${e.title} — ya tiene fecha: ${fmtDate(e.start)}`),
-    ...estrenos.map((e) => `¡${e.title} se estrena hoy!`)
+    ...estrenos.map((e) => (e.hoy ? `¡${e.title} se estrena hoy!` : `${e.title} ya se ha estrenado (el ${fmtDate(e.start)}) y no te avisamos`))
   ];
   const titulo = cambios.length && estrenos.length ? 'Novedades en tu lista'
-    : (estrenos.length ? '¡Se estrena hoy!' : 'Ya tienen fecha');
+    : (estrenos.length
+      ? (estrenos.every((e) => e.hoy) ? '¡Se estrena hoy!'
+        : (estrenos.some((e) => e.hoy) ? 'Novedades en tu lista' : 'Estrenos sin avisar'))
+      : 'Ya tienen fecha');
   try {
     await self.registration.showNotification(titulo, {
       body: lineas.join('\n'),

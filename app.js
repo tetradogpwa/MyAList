@@ -324,14 +324,14 @@ async function checkDates(force = false) {
     } catch { /* sin conexión: se intentará mañana */ }
   }
 
-  // 2) los de tu lista que se estrenan hoy
+  // 2) los de tu lista que se estrenan hoy, o que se te han pasado sin que vieras el aviso
   const estrenos = [];
   for (const e of Object.values(state.list)) {
     if (e.premiered || !e.start?.year || !e.start?.month || !e.start?.day) continue;
-    if (e.start.year === hoy.getFullYear() && e.start.month === hoy.getMonth() + 1 && e.start.day === hoy.getDate()) {
-      e.premiered = true;
-      estrenos.push(e.title);
-    }
+    const dia = new Date(e.start.year, e.start.month - 1, e.start.day);
+    if (dia > hoy) continue; // todavía no
+    e.premiered = true;
+    estrenos.push({ title: e.title, hoy: dia.toDateString() === hoy.toDateString(), date: fmtDate(e.start) });
   }
   saveList();
   renderList();
@@ -344,18 +344,53 @@ async function checkDates(force = false) {
 
   const lineas = [
     ...changes.map((c) => `${c.title} — ya tiene fecha: ${c.date}`),
-    ...estrenos.map((t) => `¡${t} se estrena hoy!`)
+    ...estrenos.map((e) => (e.hoy ? `¡${e.title} se estrena hoy!` : `${e.title} ya se ha estrenado (el ${e.date}) y no te avisamos`))
   ];
   const partes = [];
   if (changes.length) partes.push(`${changes.length} ya tienen fecha`);
-  if (estrenos.length) partes.push(`${estrenos.length} se ${estrenos.length === 1 ? 'estrena' : 'estrenan'} hoy`);
+  const hoyCount = estrenos.filter((e) => e.hoy).length;
+  const tardeCount = estrenos.length - hoyCount;
+  if (hoyCount) partes.push(`${hoyCount} se ${hoyCount === 1 ? 'estrena' : 'estrenan'} hoy`);
+  if (tardeCount) partes.push(`${tardeCount} ya ${tardeCount === 1 ? 'se ha estrenado' : 'se han estrenado'} sin avisar`);
   msg(partes.join(' · '));
 
   if ('Notification' in window && Notification.permission === 'granted') {
     const titulo = changes.length && estrenos.length ? 'Novedades en tu lista'
-      : (estrenos.length ? '¡Se estrena hoy!' : 'Ya tienen fecha');
+      : (estrenos.length
+        ? (hoyCount === estrenos.length ? '¡Se estrena hoy!' : (hoyCount ? 'Novedades en tu lista' : 'Estrenos sin avisar'))
+        : 'Ya tienen fecha');
     new Notification(titulo, { body: lineas.join('\n'), icon: 'icons/icon-192.png' });
   }
+}
+
+/** ¿Qué puede hacer este navegador con los avisos en segundo plano? */
+async function estadoSegundoPlano() {
+  const notificaciones = 'Notification' in window ? Notification.permission : 'unsupported';
+  const periodico = 'periodicSync' in navigator;
+  let permiso = 'no';
+  if (periodico && navigator.permissions) {
+    try {
+      permiso = (await navigator.permissions.query({ name: 'periodic-background-sync' })).state;
+    } catch { permiso = 'desconocido'; }
+  }
+  return { notificaciones, periodico, permiso, activo: bgSync };
+}
+
+function textoSegundoPlano(e) {
+  if (e.notificaciones === 'unsupported') return 'Este navegador no admite notificaciones.';
+  if (e.activo) return 'Avisos en segundo plano activos: te aviso aunque no tengas la app abierta.';
+  if (e.periodico && e.permiso === 'granted') {
+    return 'Avisos en segundo plano: instalando la app y activando la sincronización en los permisos del sitio.';
+  }
+  if (e.periodico && e.permiso === 'denied') {
+    return 'Este navegador bloquea la sincronización en segundo plano: actívala en los permisos del sitio (candado junto a la URL).';
+  }
+  return 'Este navegador no permite avisos con la app cerrada. Ábrela de vez en cuando: al entrar te avisamos de lo que se haya estrenado.';
+}
+
+async function updateBgStatus() {
+  const e = await estadoSegundoPlano();
+  $('#bgStatus').textContent = textoSegundoPlano(e);
 }
 
 /* ---------- Interfaz ---------- */
@@ -553,6 +588,7 @@ function showTab(tab) {
 
   if (tab === 'list') {
     renderList();
+    updateBgStatus();
     return;
   }
   const key = tab === 'none' ? 'none' : `s.${state.season.season}.${state.season.year}`;
@@ -598,12 +634,15 @@ function toggleSave(key, info) {
       malApi('DELETE', `/v2/anime/${existing.mal}/my_list_status`).catch(() => {});
     }
   } else {
+    const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
+    const dia = info.start?.year ? new Date(info.start.year, info.start.month - 1, info.start.day) : null;
     state.list[key] = {
       ...info,
       status: 'PLANNING',
       added: Date.now(),
       dirty: !!state.mal.token && !!info.mal, // sin id de MAL no se puede subir
-      inMal: false
+      inMal: false,
+      premiered: !!(dia && dia < hoy) // si la fecha ya paso, no hay nada que avisar
     };
   }
   saveList();
@@ -680,6 +719,7 @@ $('#export').addEventListener('click', () => {
 state.seasons = buildSeasons();
 updateCounts();
 updateNotifyBtn();
+updateBgStatus();
 mergeMirror().finally(() => {
   loadSeasonIndex()
     .catch(() => {}) // si falla, se listan todas las temporadas
