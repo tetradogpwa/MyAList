@@ -1,0 +1,7 @@
+name = "myalist-proxy"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# Opcional: el origen de la PWA (si no, se permite cualquiera).
+# [vars]
+# APP_ORIGIN = "https://tetradogpwa.github.io"

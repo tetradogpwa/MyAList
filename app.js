@@ -1,8 +1,10 @@
 const API = 'https://graphql.anilist.co';
+const MAL_PROXY = ''; // URL del proxy de MAL; si se fija aquí, la app no la pide al usuario
+
 const S = {
   list: 'asp.list.v1',
-  token: 'asp.token.v1',
-  cid: 'asp.clientId.v1',
+  token: 'asp.malToken.v1',
+  proxy: 'asp.malProxy.v1',
   cache: 'asp.cache.v1.'
 };
 
@@ -32,41 +34,28 @@ const Q_LATER = `query($page: Int) {
   }
 }`;
 
-const Q_USER_LIST = `query($userId: Int) {
-  MediaListCollection(userId: $userId, type: ANIME) {
-    lists {
-      entries {
-        status
-        media { ...MF }
-      }
-    }
-  }
-}`;
-
-const M_SAVE = `mutation($mediaId: Int, $status: MediaListStatus) {
-  SaveMediaList(mediaId: $mediaId, status: $status) { id status }
-}`;
-
-const Q_VIEWER = `query { Viewer { id name avatar { medium } } }`;
-
 const STATUS_LABELS = {
-  PLANNING: 'Planificado', CURRENT: 'Viendo', COMPLETED: 'Completado', REPEATING: 'Repitiendo',
-  PAUSED: 'Pausado', DROPPED: 'Abandonado'
+  PLANNING: 'Planificado', CURRENT: 'Viendo', COMPLETED: 'Completado'
 };
+// equivalencias entre OurAnimeList y MyAnimeList
+const MAL_STATUS = { PLANNING: 'plan_to_watch', CURRENT: 'watching', COMPLETED: 'completed' };
+const MAL_STATUS_BACK = { plan_to_watch: 'PLANNING', watching: 'CURRENT', completed: 'COMPLETED' };
 
 const SEASON_NAMES = { WINTER: 'Invierno', SPRING: 'Primavera', SUMMER: 'Verano', FALL: 'Otoño' };
 
 const state = {
   tab: 'season', // 'season' | 'none' | 'list'
   season: seasonOf(new Date()),
-  seasons: [], // catálogo de temporadas con nombre (id = s.SEASON.YEAR)
+  seasons: [], // catálogo de temporadas (id = s.SEASON.YEAR)
   hasItems: null, // id de temporada -> ¿tiene animes?
   data: {}, // clave de vista -> { items, page, hasMore, loaded }
-  known: {}, // ficha (id, mal, title, cover, format, eps) de cada anime visto, para re-guardarlo
+  known: {}, // ficha de cada anime visto, para re-guardarlo
   list: loadJson(S.list, {}),
-  token: localStorage.getItem(S.token),
-  clientId: localStorage.getItem(S.cid) || '',
-  user: null
+  mal: {
+    token: localStorage.getItem(S.token),
+    proxy: localStorage.getItem(S.proxy) || MAL_PROXY,
+    user: null
+  }
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -106,17 +95,14 @@ function buildSeasons() {
 }
 
 /** Consulta GraphQL con caché en localStorage: funciona sin conexión y tolera el rate limit. */
-async function gql(query, variables = {}, cacheKey = null, ttl = 0, token = null) {
+async function gql(query, variables = {}, cacheKey = null, ttl = 0) {
   if (cacheKey) {
     const hit = loadJson(S.cache + cacheKey, null);
     if (hit && Date.now() - hit.t < ttl) return hit.v;
   }
   const res = await fetch(API, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {})
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ query: query.includes('...MF') ? query + FRAG : query, variables })
   });
   if (!res.ok) throw new Error('AniList respondió ' + res.status);
@@ -125,6 +111,123 @@ async function gql(query, variables = {}, cacheKey = null, ttl = 0, token = null
   if (cacheKey) localStorage.setItem(S.cache + cacheKey, JSON.stringify({ t: Date.now(), v: json.data }));
   return json.data;
 }
+
+/* ---------- MyAnimeList (vía el proxy) ---------- */
+
+function malProxy() {
+  return (state.mal.proxy || '').replace(/\/+$/, '');
+}
+
+/** Llamada a la API de MAL a través del proxy (que añade X-MAL-CLIENT-ID). */
+async function malApi(method, path, body) {
+  const proxy = malProxy();
+  if (!proxy) throw new Error('Falta la URL del proxy de MyAnimeList');
+  const res = await fetch(proxy + path, {
+    method,
+    headers: {
+      ...(state.mal.token ? { Authorization: 'Bearer ' + state.mal.token } : {}),
+      ...(body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {})
+    },
+    body: body ? new URLSearchParams(body) : undefined
+  });
+  if (!res.ok) throw new Error('MyAnimeList respondió ' + res.status);
+  return res.status === 204 ? null : res.json();
+}
+
+function malConnect() {
+  const proxy = $('#proxyUrl').value.trim();
+  if (!proxy) { msg('Falta la URL del proxy de MyAnimeList.', true); return; }
+  state.mal.proxy = proxy.replace(/\/+$/, '');
+  localStorage.setItem(S.proxy, state.mal.proxy);
+  location.href = malProxy() + '/auth?redirect=' + encodeURIComponent(location.origin + location.pathname);
+}
+
+function malLogout() {
+  state.mal.token = null;
+  state.mal.user = null;
+  localStorage.removeItem(S.token);
+  renderAccount();
+  renderList();
+  msg('Desconectado de MyAnimeList.');
+}
+
+/** Lee el token del fragmento al volver del login de MAL. */
+function handleMalHash() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const err = h.get('mal_error');
+  const token = h.get('mal_token');
+  if (!err && !token) return null;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (token) {
+    state.mal.token = token;
+    localStorage.setItem(S.token, token);
+    return 'ok';
+  }
+  return err;
+}
+
+async function refreshMalUser() {
+  if (!state.mal.token) { renderAccount(); return; }
+  try {
+    const user = await malApi('GET', '/v2/users/@me?fields=id,name,picture,anime_statistics');
+    state.mal.user = user;
+  } catch (e) {
+    // token caducado o proxy mal configurado
+    state.mal.token = null;
+    state.mal.user = null;
+    localStorage.removeItem(S.token);
+  }
+  renderAccount();
+}
+
+/** Sube los cambios locales a MAL y trae su lista de planificados. */
+async function malSync() {
+  if (!state.mal.token) return;
+  const entries = Object.values(state.list);
+  let up = 0, down = 0;
+  for (const e of entries) {
+    if (!e.dirty || !e.mal) continue;
+    try {
+      await malApi('PUT', `/v2/anime/${e.mal}/my_list_status`, { status: MAL_STATUS[e.status] || 'plan_to_watch' });
+      e.dirty = false;
+      e.inMal = true;
+      up++;
+    } catch (err) { msg('No se pudo subir ' + e.title + ': ' + err.message, true); }
+  }
+  try {
+    const data = await malApi('GET', '/v2/users/@me/animelist?status=plan_to_watch&limit=1000&fields=list_status,id,title,main_picture,media_type,num_episodes');
+    for (const item of data.data || []) {
+      const key = 'm' + item.node.id;
+      const local = state.list[key];
+      if (local) {
+        if (!local.dirty) local.status = MAL_STATUS_BACK[item.list_status?.status] || 'PLANNING';
+        local.inMal = true;
+      } else {
+        state.list[key] = {
+          key,
+          mal: item.node.id,
+          anilist: null,
+          title: item.node.title,
+          cover: item.node.main_picture?.medium || item.node.main_picture?.large || '',
+          format: item.node.media_type || '',
+          eps: item.node.num_episodes,
+          status: MAL_STATUS_BACK[item.list_status?.status] || 'PLANNING',
+          added: Date.now(),
+          dirty: false,
+          inMal: true
+        };
+        down++;
+      }
+    }
+  } catch (e) {
+    msg('No se pudo leer tu lista de MAL: ' + e.message, true);
+  }
+  saveList();
+  renderList();
+  msg(`Sincronizado con MAL: ${up} enviados, ${down} importados.`);
+}
+
+/* ---------- Interfaz ---------- */
 
 function fmtDate(d) {
   if (!d || !d.year) return 'sin fecha';
@@ -136,10 +239,14 @@ function mediaTitle(m) {
   return m.title?.english || m.title?.romaji || m.title?.native || 'Sin título';
 }
 
+/** Clave de la lista: el id de MAL si lo hay (para poder sincronizar), si no el de AniList. */
+const keyOf = (m) => (m.idMal ? 'm' + m.idMal : 'a' + m.id);
+
 function mediaFrom(m) {
   return {
-    id: m.id,
-    mal: m.idMal,
+    key: keyOf(m),
+    anilist: m.id,
+    mal: m.idMal || null,
     title: mediaTitle(m),
     cover: m.coverImage?.medium || m.coverImage?.extraLarge || '',
     format: m.format,
@@ -160,7 +267,7 @@ function card(m, saved) {
         ${m.averageScore ? ` · ★ ${m.averageScore}` : ''} ${mal}</p>
       <p class="sub">${esc(studios)}${studios && m.genres?.length ? ' · ' : ''}${esc((m.genres || []).slice(0, 3).join(', '))}</p>
       <p class="sub">${esc(fmtDate(m.startDate))}${next ? esc(next) : ''}</p>
-      <button class="save ${saved ? 'on' : ''}" data-save="${m.id}">${saved ? 'Guardado ✓' : 'Guardar'}</button>
+      <button class="save ${saved ? 'on' : ''}" data-save="${keyOf(m)}">${saved ? 'Guardado ✓' : 'Guardar'}</button>
     </div>
   </article>`;
 }
@@ -188,30 +295,48 @@ function renderGrid(key) {
   const d = state.data[key];
   const items = d?.items || [];
   $('#grid').innerHTML = items.length
-    ? items.map((m) => card(m, !!state.list[m.id])).join('')
+    ? items.map((m) => card(m, !!state.list[keyOf(m)])).join('')
     : (d?.loaded ? '<p class="hint center">Todavía no hay animes en esta temporada.</p>' : '');
   $('#more').hidden = !d?.hasMore;
 }
 
 function renderList() {
   const entries = Object.values(state.list).sort((a, b) => (b.added || 0) - (a.added || 0));
-  const grid = $('#grid-list');
-  grid.innerHTML = entries.map((e) => `
-    <article class="card" data-id="${e.id}">
+  $('#grid-list').innerHTML = entries.map((e) => `
+    <article class="card" data-id="${esc(e.key)}">
       <img loading="lazy" src="${esc(e.cover || '')}" alt="">
       <div class="info">
         <h3>${esc(e.title)}</h3>
         <p class="meta">${esc(e.format || '')}${e.eps ? ` · ${e.eps} eps` : ''}${e.mal ? ` · <a href="https://myanimelist.net/anime/${e.mal}" target="_blank" rel="noopener">MAL</a>` : ''}</p>
-        <p class="sub">${esc(STATUS_LABELS[e.status] || e.status)}${e.dirty ? ' · pendiente de subir' : ''}</p>
-        <select data-status="${e.id}">
+        <p class="sub">${esc(STATUS_LABELS[e.status] || e.status)}${e.dirty ? ' · pendiente de subir' : ''}${e.inMal ? '' : e.mal ? '' : ' · solo en este dispositivo'}</p>
+        <select data-status="${esc(e.key)}">
           ${['PLANNING', 'CURRENT', 'COMPLETED'].map((s) =>
             `<option value="${s}" ${e.status === s ? 'selected' : ''}>${STATUS_LABELS[s]}</option>`).join('')}
         </select>
-        <button class="save on" data-save="${e.id}">Quitar</button>
+        <button class="save on" data-save="${esc(e.key)}">Quitar</button>
       </div>
     </article>`).join('');
   $('#listInfo').textContent = `${entries.length} en la lista`;
   updateCounts();
+}
+
+function renderAccount() {
+  const configured = !!malProxy();
+  $('#acctSetup').hidden = configured;
+  $('#acctConnect').hidden = !configured || !!state.mal.user;
+  $('#acctUser').hidden = !state.mal.user;
+  $('#proxyUrl').value = malProxy();
+  if (state.mal.user) {
+    const stats = state.mal.user.anime_statistics || {};
+    $('#malName').textContent = state.mal.user.name;
+    $('#malAvatar').src = state.mal.user.picture || '';
+    $('#malAvatar').hidden = !state.mal.user.picture;
+    $('#malStats').textContent = [
+      stats.num_planned ? `${stats.num_planned} planificados` : '',
+      stats.num_watching ? `${stats.num_watching} viendo` : '',
+      stats.num_completed ? `${stats.num_completed} completados` : ''
+    ].filter(Boolean).join(' · ') || 'Conectado con MyAnimeList';
+  }
 }
 
 function msg(text, isErr = false) {
@@ -219,7 +344,7 @@ function msg(text, isErr = false) {
   el.textContent = text;
   el.hidden = !text;
   el.classList.toggle('err', isErr);
-  if (text) setTimeout(() => { el.hidden = true; }, 4000);
+  if (text) setTimeout(() => { el.hidden = true; }, 5000);
 }
 
 /** Temporadas con contenido: las vacías no se listan. */
@@ -240,7 +365,6 @@ function toggleMenu(force) {
   const open = force ?? m.hidden;
   if (open) {
     renderMenu();
-    // deja a la vista la temporada seleccionada
     const sel = m.querySelector('.current, .active');
     if (sel) m.scrollTop = Math.max(0, sel.offsetTop - m.offsetTop - 8);
   }
@@ -261,7 +385,7 @@ async function loadTab(key, append = false) {
     const seen = new Set();
     d.items.forEach((m) => { seen.add(titleKey(m)); seen.add(String(m.id)); });
     const media = dedupe(data.Page.media, seen);
-    media.forEach((m) => { state.known[m.id] = mediaFrom(m); });
+    media.forEach((m) => { state.known[keyOf(m)] = mediaFrom(m); });
     d.items = append ? [...d.items, ...media] : media;
     d.page = page;
     d.hasMore = data.Page.pageInfo.hasNextPage;
@@ -320,89 +444,26 @@ async function loadSeasonIndex() {
   state.hasItems = v;
 }
 
-function toggleSave(id, info) {
-  if (state.list[id]) {
-    delete state.list[id];
+function toggleSave(key, info) {
+  const existing = state.list[key];
+  if (existing) {
+    delete state.list[key];
+    // si estaba en MAL y estamos conectados, se quita también de allí
+    if (existing.inMal && existing.mal && state.mal.token) {
+      malApi('DELETE', `/v2/anime/${existing.mal}/my_list_status`).catch(() => {});
+    }
   } else {
-    state.list[id] = { ...info, status: 'PLANNING', added: Date.now(), dirty: !!state.token };
+    state.list[key] = {
+      ...info,
+      status: 'PLANNING',
+      added: Date.now(),
+      dirty: !!state.mal.token && !!info.mal, // sin id de MAL no se puede subir
+      inMal: false
+    };
   }
   saveList();
   renderList();
   if (state.tab !== 'list') renderGrid(state.tab === 'none' ? 'none' : `s.${state.season.season}.${state.season.year}`);
-}
-
-/* ---------- Sesión con AniList (OAuth2 implicit grant) ---------- */
-
-function handleTokenFragment() {
-  const hash = new URLSearchParams(location.hash.slice(1));
-  if (!hash.get('access_token')) return;
-  state.token = hash.get('access_token');
-  localStorage.setItem(S.token, state.token);
-  history.replaceState(null, '', location.pathname + location.search);
-  msg('Conectado con AniList.');
-}
-
-async function refreshUser() {
-  if (!state.token) { renderAccount(); return; }
-  try {
-    const d = await gql(Q_VIEWER, {}, null, 0, state.token);
-    state.user = d.Viewer;
-  } catch {
-    state.token = null;
-    localStorage.removeItem(S.token);
-    state.user = null;
-  }
-  renderAccount();
-}
-
-function renderAccount() {
-  $('#acctState').textContent = state.user ? `Conectado como ${state.user.name}` : 'Sin conectar.';
-  $('#logoutBtn').hidden = !state.user;
-  $('#sync').hidden = !state.user;
-  $('#clientId').value = state.clientId;
-}
-
-function login() {
-  const cid = $('#clientId').value.trim();
-  if (!cid) { msg('Necesitas un Client ID de AniList.', true); return; }
-  state.clientId = cid;
-  localStorage.setItem(S.cid, cid);
-  const redirect = location.origin + location.pathname;
-  location.href = `https://anilist.co/api/v2/oauth/authorize?client_id=${encodeURIComponent(cid)}&response_type=token&redirect_uri=${encodeURIComponent(redirect)}`;
-}
-
-/** Sube los cambios locales a AniList y trae su lista de vuelta. */
-async function sync() {
-  if (!state.token || !state.user) return;
-  const dirty = Object.values(state.list).filter((e) => e.dirty);
-  let ok = 0, fail = 0;
-  for (const e of dirty) {
-    try {
-      await gql(M_SAVE, { mediaId: e.id, status: e.status }, null, 0, state.token);
-      e.dirty = false;
-      ok++;
-    } catch { fail++; }
-  }
-  saveList();
-  try {
-    const d = await gql(Q_USER_LIST, { userId: state.user.id }, null, 0, state.token);
-    for (const lists of d.MediaListCollection.lists) {
-      for (const entry of lists.entries) {
-        const id = entry.media.id;
-        const local = state.list[id];
-        if (local) {
-          if (!local.dirty) local.status = entry.status;
-        } else {
-          state.list[id] = { ...mediaFrom(entry.media), status: entry.status, added: Date.now(), dirty: false };
-        }
-      }
-    }
-    saveList();
-    renderList();
-  } catch (e) {
-    msg('No se pudo leer la lista de AniList: ' + e.message, true);
-  }
-  msg(fail ? `Sincronizado: ${ok} subidos, ${fail} fallidos.` : `Sincronizado (${ok} actualizados).`);
 }
 
 /* ---------- Arranque ---------- */
@@ -410,8 +471,8 @@ async function sync() {
 document.addEventListener('click', (e) => {
   const save = e.target.closest('[data-save]');
   if (save) {
-    const id = Number(save.dataset.save);
-    toggleSave(id, state.known[id] || state.list[id] || { id });
+    const key = save.dataset.save;
+    toggleSave(key, state.known[key] || state.list[key] || { key });
     return;
   }
   const season = e.target.closest('[data-season]');
@@ -431,7 +492,7 @@ document.addEventListener('change', (e) => {
   const entry = state.list[sel.dataset.status];
   if (!entry) return;
   entry.status = sel.value;
-  entry.dirty = !!state.token;
+  entry.dirty = !!state.mal.token && !!entry.mal;
   saveList();
 });
 
@@ -453,21 +514,22 @@ $('#acctBtn').addEventListener('click', () => {
   const p = $('#acct');
   p.hidden = !p.hidden;
   $('#acctBtn').setAttribute('aria-expanded', String(!p.hidden));
+  if (!p.hidden) renderAccount();
 });
-$('#loginBtn').addEventListener('click', login);
-$('#logoutBtn').addEventListener('click', () => {
-  state.token = null; state.user = null;
-  localStorage.removeItem(S.token);
-  Object.values(state.list).forEach((e) => { e.dirty = false; });
-  saveList();
+$('#malConnect').addEventListener('click', malConnect);
+$('#malSync').addEventListener('click', malSync);
+$('#malLogout').addEventListener('click', malLogout);
+$('#proxySave').addEventListener('click', () => {
+  state.mal.proxy = $('#proxyUrl').value.trim().replace(/\/+$/, '');
+  localStorage.setItem(S.proxy, state.mal.proxy);
   renderAccount();
-  renderList();
+  msg(state.mal.proxy ? 'Proxy guardado.' : 'Proxy vacío.');
 });
-$('#clientId').addEventListener('change', (e) => {
-  state.clientId = e.target.value.trim();
-  localStorage.setItem(S.cid, state.clientId);
+$('#proxyEdit').addEventListener('click', () => {
+  state.mal.proxy = '';
+  localStorage.removeItem(S.proxy);
+  renderAccount();
 });
-$('#sync').addEventListener('click', sync);
 $('#export').addEventListener('click', () => {
   const blob = new Blob([JSON.stringify(state.list, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -478,8 +540,10 @@ $('#export').addEventListener('click', () => {
 });
 
 state.seasons = buildSeasons();
-handleTokenFragment();
-refreshUser();
+const malResult = handleMalHash();
+if (malResult === 'ok') msg('Conectado con MyAnimeList.');
+else if (malResult) msg('No se pudo conectar: ' + malResult, true);
+refreshMalUser();
 updateCounts();
 loadSeasonIndex()
   .catch(() => {}) // si falla, se listan todas las temporadas

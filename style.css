@@ -94,12 +94,17 @@ select {
   margin: 10px 0 12px; padding: 12px; border: 1px solid var(--line);
   border-radius: 10px; background: var(--panel);
 }
+.acct h2 { font-size: 15px; margin: 0 0 6px; }
 .acct .hint { font-size: 12px; color: var(--muted); margin: 6px 0; }
 .acct input {
   width: 100%; margin-top: 4px; padding: 7px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: inherit;
 }
-.row { display: flex; gap: 8px; }
+.acct code { background: var(--bg); padding: 1px 4px; border-radius: 4px; font-size: 11.5px; }
+.acct .user { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.acct .user img { width: 40px; height: 40px; border-radius: 50%; }
+.acct .user p { margin: 2px 0 0; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
 .hint { color: var(--muted); font-size: 12.5px; }
 .hint.center { text-align: center; margin-top: 18px; }
 footer { text-align: center; color: var(--muted); font-size: 12px; padding: 20px 14px 30px; }

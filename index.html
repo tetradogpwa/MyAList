@@ -27,15 +27,37 @@
   </nav>
   <div id="menu" class="menu" hidden></div>
   <div id="acct" class="acct" hidden>
-    <p id="acctState" class="hint">Sin conectar.</p>
-    <label class="hint">Client ID de AniList (crea una app en anilist.co/settings/developer)
-      <input id="clientId" type="text" inputmode="numeric" placeholder="12345" autocomplete="off">
-    </label>
-    <div class="row">
-      <button id="loginBtn">Conectar con AniList</button>
-      <button id="logoutBtn" class="ghost" hidden>Desconectar</button>
+    <div id="acctSetup" hidden>
+      <h2>Conectar con MyAnimeList</h2>
+      <p class="hint">La API de MyAnimeList no permite llamadas desde el navegador (no tiene CORS),
+        así que hace falta el proxy que está en <code>worker/</code>. Despliégalo y pega aquí su URL.</p>
+      <label class="hint">URL del proxy
+        <input id="proxyUrl" type="url" placeholder="https://mi-proxy.workers.dev" autocomplete="off">
+      </label>
+      <button id="proxySave">Guardar</button>
     </div>
-    <p class="hint">El Client ID se guarda en este navegador. El token, en localStorage.</p>
+    <div id="acctConnect" hidden>
+      <h2>Conectar con MyAnimeList</h2>
+      <p class="hint">Entrarás en MyAnimeList y volverás aquí con tu cuenta conectada.
+        Tu lista de planificados se sincroniza con la de MAL.</p>
+      <div class="row">
+        <button id="malConnect">Conectar con MyAnimeList</button>
+        <button id="proxyEdit" class="ghost">Cambiar proxy</button>
+      </div>
+    </div>
+    <div id="acctUser" hidden>
+      <div class="user">
+        <img id="malAvatar" alt="">
+        <div>
+          <strong id="malName"></strong>
+          <p class="hint" id="malStats"></p>
+        </div>
+      </div>
+      <div class="row">
+        <button id="malSync">Sincronizar con MAL</button>
+        <button id="malLogout" class="ghost">Desconectar</button>
+      </div>
+    </div>
   </div>
 </header>
 
