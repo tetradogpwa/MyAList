@@ -5,7 +5,8 @@ const S = {
   list: 'asp.list.v1',
   token: 'asp.malToken.v1',
   proxy: 'asp.malProxy.v1',
-  cache: 'asp.cache.v1.'
+  cache: 'asp.cache.v1.',
+  lastCheck: 'asp.lastCheck.v1'
 };
 
 const FRAG = `fragment MF on Media {
@@ -227,6 +228,61 @@ async function malSync() {
   msg(`Sincronizado con MAL: ${up} enviados, ${down} importados.`);
 }
 
+/* ---------- Avisos: ¿ya tiene fecha lo que guardé sin fecha? ---------- */
+
+function updateNotifyBtn() {
+  const b = $('#notifyBtn');
+  if (!('Notification' in window)) { b.hidden = true; return; }
+  b.hidden = false;
+  const last = Number(localStorage.getItem(S.lastCheck) || 0);
+  b.title = last
+    ? `Última revisión: ${new Date(last).toLocaleDateString('es')}`
+    : 'Todavía no se ha revisado si tienen fecha';
+  if (Notification.permission === 'granted') { b.textContent = 'Avisos activos ✓'; b.disabled = true; }
+  else if (Notification.permission === 'denied') { b.textContent = 'Avisos bloqueados'; b.disabled = true; }
+  else { b.textContent = 'Avisar si ya tienen fecha'; b.disabled = false; }
+}
+
+/** Una consulta a AniList para todos los guardados sin fecha: si ya tienen fecha, se avisa.
+ *  Solo se revisa una vez al día (salvo que se pida a mano). */
+async function checkDates(force = false) {
+  const last = Number(localStorage.getItem(S.lastCheck) || 0);
+  if (!force && Date.now() - last < 24 * 3600e3) return;
+  localStorage.setItem(S.lastCheck, String(Date.now()));
+
+  const pending = Object.values(state.list).filter((e) => e.anilist && !e.start?.year && !e.notified);
+  if (!pending.length) return;
+  const parts = pending.map((e, i) =>
+    `m${i}: Media(id: ${e.anilist}) { id startDate { year month day } season seasonYear }`);
+  let data;
+  try {
+    data = await gql(`query {${parts.join(' ')}}`, {}, null, 0);
+  } catch { return; }
+
+  const changes = [];
+  pending.forEach((e, i) => {
+    const m = data['m' + i];
+    if (!m?.startDate?.year) return; // sigue sin fecha: se vuelve a mirar la próxima vez
+    e.start = m.startDate;
+    e.season = m.season;
+    e.seasonYear = m.seasonYear;
+    e.notified = true;
+    if (e.noDate) changes.push({ title: e.title, date: fmtDate(m.startDate) });
+  });
+  saveList();
+  renderList();
+  updateNotifyBtn();
+  if (!changes.length) return;
+
+  msg(`${changes.length} de tus animes ya tienen fecha: ${changes.map((c) => c.title).join(', ')}`);
+  if ('Notification' in window && Notification.permission === 'granted') {
+    new Notification('Ya tienen fecha', {
+      body: changes.map((c) => `${c.title} — ${c.date}`).join('\n'),
+      icon: 'icons/icon-192.png'
+    });
+  }
+}
+
 /* ---------- Interfaz ---------- */
 
 function fmtDate(d) {
@@ -250,8 +306,20 @@ function mediaFrom(m) {
     title: mediaTitle(m),
     cover: m.coverImage?.medium || m.coverImage?.extraLarge || '',
     format: m.format,
-    eps: m.episodes
+    eps: m.episodes,
+    start: m.startDate || null, // { year, month, day }
+    season: m.season || null,
+    seasonYear: m.seasonYear || null,
+    noDate: !m.startDate?.year // se guardó sin fecha → avisamos cuando la tenga
   };
+}
+
+/** Cuándo sale: fecha exacta si la hay, y su temporada. */
+function entryWhen(e) {
+  const season = e.season ? `${SEASON_NAMES[e.season]} ${e.seasonYear || ''}`.trim() : '';
+  if (e.start?.year) return season ? `${fmtDate(e.start)} · ${season}` : fmtDate(e.start);
+  if (season) return `${season} · sin fecha exacta`;
+  return 'sin fecha';
 }
 
 function card(m, saved) {
@@ -309,6 +377,7 @@ function renderList() {
         <h3>${esc(e.title)}</h3>
         <p class="meta">${esc(e.format || '')}${e.eps ? ` · ${e.eps} eps` : ''}${e.mal ? ` · <a href="https://myanimelist.net/anime/${e.mal}" target="_blank" rel="noopener">MAL</a>` : ''}</p>
         <p class="sub">${esc(STATUS_LABELS[e.status] || e.status)}${e.dirty ? ' · pendiente de subir' : ''}${e.inMal ? '' : e.mal ? '' : ' · solo en este dispositivo'}</p>
+        <p class="sub">${esc(entryWhen(e))}</p>
         <select data-status="${esc(e.key)}">
           ${['PLANNING', 'CURRENT', 'COMPLETED'].map((s) =>
             `<option value="${s}" ${e.status === s ? 'selected' : ''}>${STATUS_LABELS[s]}</option>`).join('')}
@@ -321,6 +390,7 @@ function renderList() {
 }
 
 function renderAccount() {
+  if (!$('#acctSetup')) return; // la UI de cuenta está oculta de momento
   const configured = !!malProxy();
   $('#acctSetup').hidden = configured;
   $('#acctConnect').hidden = !configured || !!state.mal.user;
@@ -510,25 +580,16 @@ $('#refresh').addEventListener('click', () => {
 $('#prevSeason').addEventListener('click', () => moveSeason(-1));
 $('#nextSeason').addEventListener('click', () => moveSeason(1));
 $('#seasonBtn').addEventListener('click', () => toggleMenu());
-$('#acctBtn').addEventListener('click', () => {
-  const p = $('#acct');
-  p.hidden = !p.hidden;
-  $('#acctBtn').setAttribute('aria-expanded', String(!p.hidden));
-  if (!p.hidden) renderAccount();
-});
-$('#malConnect').addEventListener('click', malConnect);
-$('#malSync').addEventListener('click', malSync);
-$('#malLogout').addEventListener('click', malLogout);
-$('#proxySave').addEventListener('click', () => {
-  state.mal.proxy = $('#proxyUrl').value.trim().replace(/\/+$/, '');
-  localStorage.setItem(S.proxy, state.mal.proxy);
-  renderAccount();
-  msg(state.mal.proxy ? 'Proxy guardado.' : 'Proxy vacío.');
-});
-$('#proxyEdit').addEventListener('click', () => {
-  state.mal.proxy = '';
-  localStorage.removeItem(S.proxy);
-  renderAccount();
+$('#notifyBtn').addEventListener('click', async () => {
+  if (!('Notification' in window)) { msg('Tu navegador no soporta notificaciones.', true); return; }
+  const p = await Notification.requestPermission();
+  updateNotifyBtn();
+  if (p === 'granted') {
+    msg('Avisos activados: te aviso cuando un anime guardado tenga fecha.');
+    checkDates(true);
+  } else {
+    msg('El navegador ha denegado las notificaciones.', true);
+  }
 });
 $('#export').addEventListener('click', () => {
   const blob = new Blob([JSON.stringify(state.list, null, 2)], { type: 'application/json' });
@@ -540,14 +601,14 @@ $('#export').addEventListener('click', () => {
 });
 
 state.seasons = buildSeasons();
-const malResult = handleMalHash();
-if (malResult === 'ok') msg('Conectado con MyAnimeList.');
-else if (malResult) msg('No se pudo conectar: ' + malResult, true);
-refreshMalUser();
 updateCounts();
+updateNotifyBtn();
 loadSeasonIndex()
   .catch(() => {}) // si falla, se listan todas las temporadas
-  .finally(() => showTab('season'));
+  .finally(() => {
+    showTab('season');
+    checkDates(); // ¿ya tienen fecha los que guardé sin fecha?
+  });
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});

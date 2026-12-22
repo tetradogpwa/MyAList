@@ -7,38 +7,27 @@ PWA estática (sin build, sin dependencias) que muestra:
   (se comprueba con una única consulta al abrir la app) y las flechas saltan de una a otra sin
   pasar por las vacías.
 - **Later**: los animes anunciados que todavía **no tienen fecha** de estreno.
-- **Mi lista**: los animes que marcas como *planificados*. Se guardan en `localStorage` y, si
-  conectas tu cuenta de **MyAnimeList**, se sincronizan con tu perfil de MAL.
+- **Mi lista**: los animes que marcas como *planificados*, guardados en `localStorage`. Cada uno
+  muestra su fecha de estreno y su temporada, y si lo guardaste sin fecha, la app **te avisa
+  (notificación del navegador) cuando ya tenga fecha**. La revisión se hace **una vez al día**
+  (al abrir la app); el botón *Avisar si ya tienen fecha* pide el permiso y fuerza la revisión.
 
-## Cuenta: MyAnimeList
+## Cuenta: MyAnimeList (oculto de momento)
 
-La API de MAL **no tiene CORS**: `api.myanimelist.net` y `myanimelist.net/v1/oauth2/token`
-responden `405` al preflight, así que una PWA no puede llamarlos desde el navegador. Por eso está
-`worker/`, un proxy de Cloudflare Workers que hace dos cosas:
+La sincronización con MAL está implementada pero **sin interfaz**: `worker/` (proxy) + las funciones
+`malSync()`, `malConnect()` y `malLogout()` de `app.js`. Cuando quieras activarla, mira
+[`worker/README.md`](worker/README.md) y saca el panel del `<div id="acct">` de `index.html`.
 
-1. **Login** con OAuth2 + PKCE (método `plain`, el único que admite MAL). El secreto, si lo hay,
-   se queda en el Worker; la PWA solo recibe el token.
-2. **Proxy de `/v2/*`** hacia la API de MAL añadiendo la cabecera `X-MAL-CLIENT-ID`.
-
-Puesta en marcha (detalle en [`worker/README.md`](worker/README.md)):
-
-```bash
-cd worker
-wrangler secret put MAL_CLIENT_ID     # el Client ID de tu app en myanimelist.net/apiconfig
-wrangler deploy
-```
-
-Luego, en la app: **Cuenta** → pega la URL del Worker → *Conectar con MyAnimeList*. A partir de
-ahí, *Sincronizar* sube tus estados (`plan_to_watch`, `watching`, `completed`) a tu lista de MAL e
-importa los tuyos planificados. Si quitas un anime de la lista, también se borra de MAL.
-
-Sin proxy la app sigue funcionando: la lista se guarda en `localStorage` y se puede exportar a JSON.
+Por qué hace falta el proxy: la API de MAL **no tiene CORS** (`api.myanimelist.net` y
+`myanimelist.net/v1/oauth2/token` responden `405` al preflight), así que una PWA no puede llamarla
+directamente. El Worker hace el login con OAuth2 + PKCE (método `plain`, el único que admite MAL),
+guarda el secreto allí y proxea `/v2/*` con la cabecera `X-MAL-CLIENT-ID`.
 
 ## ¿Por qué el catálogo sigue en AniList?
 
 Porque funciona sin backend (CORS abierto, sin clave) y así la PWA sirve tal cual desde GitHub
 Pages. El catálogo trae `idMal` de cada anime, que es con lo que se enlaza a MAL y con lo que se
-sincroniza tu lista. Con el proxy desplegado, cambiar el catálogo a MAL es sustituir las
+sincronizaría tu lista. Con el proxy desplegado, cambiar el catálogo a MAL es sustituir las
 consultas de `gql()` por llamadas al proxy.
 
 ## Uso

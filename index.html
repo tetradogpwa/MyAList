@@ -15,7 +15,6 @@
 <header>
   <div class="brand">
     <h1>Temporada<span>Anime</span></h1>
-    <button id="acctBtn" class="ghost" aria-expanded="false">Cuenta</button>
   </div>
   <nav class="navrow">
     <button id="prevSeason" class="nav-btn" aria-label="Temporada anterior">◀</button>
@@ -27,37 +26,8 @@
   </nav>
   <div id="menu" class="menu" hidden></div>
   <div id="acct" class="acct" hidden>
-    <div id="acctSetup" hidden>
-      <h2>Conectar con MyAnimeList</h2>
-      <p class="hint">La API de MyAnimeList no permite llamadas desde el navegador (no tiene CORS),
-        así que hace falta el proxy que está en <code>worker/</code>. Despliégalo y pega aquí su URL.</p>
-      <label class="hint">URL del proxy
-        <input id="proxyUrl" type="url" placeholder="https://mi-proxy.workers.dev" autocomplete="off">
-      </label>
-      <button id="proxySave">Guardar</button>
-    </div>
-    <div id="acctConnect" hidden>
-      <h2>Conectar con MyAnimeList</h2>
-      <p class="hint">Entrarás en MyAnimeList y volverás aquí con tu cuenta conectada.
-        Tu lista de planificados se sincroniza con la de MAL.</p>
-      <div class="row">
-        <button id="malConnect">Conectar con MyAnimeList</button>
-        <button id="proxyEdit" class="ghost">Cambiar proxy</button>
-      </div>
-    </div>
-    <div id="acctUser" hidden>
-      <div class="user">
-        <img id="malAvatar" alt="">
-        <div>
-          <strong id="malName"></strong>
-          <p class="hint" id="malStats"></p>
-        </div>
-      </div>
-      <div class="row">
-        <button id="malSync">Sincronizar con MAL</button>
-        <button id="malLogout" class="ghost">Desconectar</button>
-      </div>
-    </div>
+    <!-- Oculto de momento: la sincronización con MyAnimeList está lista pero sin UI.
+         Mira worker/README.md para activarla. -->
   </div>
 </header>
 
@@ -76,7 +46,7 @@
     <div class="toolbar">
       <strong id="listInfo">…</strong>
       <span class="spacer"></span>
-      <button id="sync" class="ghost" hidden>Sincronizar</button>
+      <button id="notifyBtn" class="ghost">Avisar si ya tienen fecha</button>
       <button id="export" class="ghost">Exportar JSON</button>
     </div>
     <div id="grid-list" class="grid"></div>
